@@ -1,0 +1,15 @@
+.git
+.gitignore
+.github
+.venv
+venv
+**/__pycache__
+**/*.pyc
+**/.env
+.env
+backend/uploads
+backend/outputs
+backend/*.log
+mobile-app/node_modules
+mobile-app/android
+*.log

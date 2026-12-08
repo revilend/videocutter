@@ -12,7 +12,7 @@ ai-video-cutter/
 │   ├── video_processor.py       ffprobe tahlili, keep oraliqlar, trim/atrim + concat
 │   ├── templates/index.html     Brauzerda sinash uchun qo'shimcha web UI
 │   ├── requirements.txt
-│   ├── Dockerfile               Render / Railway uchun tayyor image
+│   ├── Dockerfile               Render / Railway uchun tayyor image (Root Directory = backend)
 │   └── .env.example
 ├── mobile-app/                  Capacitor 6 Android ilova
 │   ├── www/index.html           Mobil Dark Mode UI
@@ -20,6 +20,7 @@ ai-video-cutter/
 │   ├── capacitor.config.json    uz.revilend.aivideocutter / AI Video Cutter
 │   └── android/                 `npx cap add android` natijasi (ruxsatlar qo'shilgan)
 ├── .github/workflows/build-apk.yml   push(main) -> APK artifact
+├── Dockerfile                   Ildiz Dockerfile (Render Root Directory bo'sh bo'lsa shu ishlaydi)
 ├── render.yaml                  Render Blueprint (1 klik deploy)
 └── README.md
 ```
@@ -68,8 +69,15 @@ Keyin `GROQ_API_KEY` ni **Environment** bo'limida qo'shing (Blueprint `sync: fal
 qiymat so'raladi).
 
 **B variant — qo'lda:** Render → **New +** → **Web Service** → repo →
-**Runtime: Docker**, **Dockerfile Path:** `backend/Dockerfile`,
-**Docker Context:** `backend` → Environment:
+**Runtime: Docker**, **Root Directory:** bo'sh, **Dockerfile Path:** `Dockerfile` → Environment:
+
+> ⚠️ `Error: failed to read dockerfile: open Dockerfile: no such file or directory` = Render repo
+> ildizidan `Dockerfile` qidirgan, lekin fayl `backend/` ichida bo'lgan. Ikki yechim:
+> 1. **Oson:** ildizda `Dockerfile` bor (repo'da mavjud) — shunchaki servisni qayta deploy qiling.
+> 2. **Muqobil:** **Settings → Root Directory** = `backend`, **Dockerfile Path** = `./Dockerfile`
+>    (Dockerfile Path ildiz papkaga nisbatan hisoblanadi, `backend/backend/Dockerfile` bo'lmasin).
+
+Environment:
 
 | Key | Value |
 |---|---|

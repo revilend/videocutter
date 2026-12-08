@@ -80,8 +80,12 @@ templates = Jinja2Templates(directory=str(TEMPLATES_DIR))
 # ---------------------------------------------------------------------------
 
 _jobs: Dict[str, Dict[str, Any]] = {}
-_jobs_lock = threading.Lock()
-_active_videos: set[str] = set()
+# RLock: /api/process ichida _new_job() ni ham shu lock ostida chaqiramiz.
+_jobs_lock = threading.RLock()
+# video_id -> ishlab turgan job_id (bir video uchun bir vaqtda bitta jarayon).
+_active_videos: Dict[str, str] = {}
+# Shu vaqt davomida holati yangilanmagan jarayon "osilib qolgan" deb hisoblanadi.
+ACTIVE_STALE_SECONDS = int(float(os.getenv("JOB_STALE_MINUTES", "15")) * 60)
 
 
 def _new_job(job_id: str, video_id: str) -> None:
@@ -95,6 +99,7 @@ def _new_job(job_id: str, video_id: str) -> None:
             "result": None,
             "error": None,
             "created_at": time.time(),
+            "updated_at": time.time(),
         }
 
 
@@ -103,6 +108,7 @@ def _update_job(job_id: str, **fields: Any) -> None:
         job = _jobs.get(job_id)
         if job is not None:
             job.update(fields)
+            job["updated_at"] = time.time()
 
 
 def _job_snapshot(job_id: str) -> Optional[Dict[str, Any]]:
@@ -421,16 +427,26 @@ async def process_video(payload: ProcessRequest):
             ),
         )
 
-    with _jobs_lock:
-        if video_id in _active_videos:
-            raise HTTPException(
-                status_code=409,
-                detail="Bu video uchun jarayon allaqachon davom etmoqda. Tugashini kuting.",
-            )
-        _active_videos.add(video_id)
-
     job_id = uuid.uuid4().hex
-    _new_job(job_id, video_id)
+    with _jobs_lock:
+        running_job_id = _active_videos.get(video_id)
+        if running_job_id:
+            running = _jobs.get(running_job_id)
+            still_fresh = (
+                running is not None
+                and running.get("status") == "running"
+                and time.time() - float(running.get("updated_at", 0)) <= ACTIVE_STALE_SECONDS
+            )
+            if still_fresh:
+                # Jarayon haqiqatan ham ketyapti — xato qaytarmaymiz, o'sha jobni
+                # kuzatishda davom etamiz (mijoz uzilib qayta yuborgan bo'lishi mumkin).
+                return {"job_id": running_job_id, "resumed": True}
+            # Osilib qolgan yoki eskirgan yozuvni tozalaymiz.
+            _active_videos.pop(video_id, None)
+
+        _active_videos[video_id] = job_id
+        _new_job(job_id, video_id)
+
     asyncio.create_task(_run_job(job_id, video_id, prompt, meta))
     return {"job_id": job_id}
 
@@ -531,7 +547,8 @@ async def _run_job(job_id: str, video_id: str, prompt: str, meta: Dict[str, Any]
         )
     finally:
         with _jobs_lock:
-            _active_videos.discard(video_id)
+            if _active_videos.get(video_id) == job_id:
+                _active_videos.pop(video_id, None)
         try:
             await asyncio.to_thread(cleanup_temp_files)
         except Exception:  # noqa: BLE001

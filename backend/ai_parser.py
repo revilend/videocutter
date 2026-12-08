@@ -1,4 +1,4 @@
-"""Groq (llama-3.3-70b-versatile) yordamida erkin matnli buyruqni vaqt oraliqlariga aylantiruvchi modul.
+"""Groq (openai/gpt-oss-120b) yordamida erkin matnli buyruqni vaqt oraliqlariga aylantiruvchi modul.
 
 Foydalanuvchi "03:20 dan 04:30 gacha kesib tashla, oxirgi 15 soniyani ham olib tashla"
 kabi yozadi. Bu modul shu matnni videoning aniq sekundlaridagi olib tashlanadigan
@@ -17,11 +17,58 @@ from groq import Groq
 
 load_dotenv()
 
-MODEL_NAME = os.getenv("GROQ_MODEL", "llama-3.3-70b-versatile")
+# Groq 2026-08-16 da llama-3.3-70b-versatile modelini o'chirgan, shuning uchun yangi default.
+DEFAULT_MODEL = "openai/gpt-oss-120b"
+# Agar tanlangan model o'chirilgan bo'lsa, shu modellar navbat bilan sinaladi.
+FALLBACK_MODELS = ("openai/gpt-oss-20b", "qwen/qwen3.8-27b")
 MAX_RANGES = 200
 MIN_RANGE_SECONDS = 0.05
 
 PLACEHOLDER_KEYS = {"", "your_groq_api_key_here", "your-key-here", "changeme"}
+
+
+def _model_candidates() -> List[str]:
+    """GROQ_MODEL (bo'lsa) + default + zaxira modellar, takrorlanmasdan."""
+    configured = (os.getenv("GROQ_MODEL") or "").strip()
+    candidates: List[str] = []
+    for name in (configured, DEFAULT_MODEL, *FALLBACK_MODELS):
+        if name and name not in candidates:
+            candidates.append(name)
+    return candidates
+
+
+def _is_model_unavailable(message: str, lowered: str) -> bool:
+    """Xato model o'chirilgani yoki hisob uchun mavjud emasligi sababli bo'lganini aniqlaydi."""
+    return (
+        "model_not_found" in lowered
+        or "does not exist" in lowered
+        or "do not have access to it" in lowered
+        or "decommissioned" in lowered
+        or "has been deprecated" in lowered
+        or ("404" in message and "model" in lowered)
+    )
+
+
+def _map_groq_error(exc: Exception) -> "AIParseError":
+    """Groq xatosini foydalanuvchiga tushunarli xabar bilan almashtiradi."""
+    message = str(exc)
+    lowered = message.lower()
+    if "401" in message or "authentication" in lowered or "invalid api key" in lowered:
+        return AIConfigError(
+            "Groq API kaliti qabul qilinmadi. .env faylidagi GROQ_API_KEY ni "
+            "tekshiring (https://console.groq.com/keys)."
+        )
+    if "429" in message or "rate limit" in lowered:
+        return AIParseError(
+            "Groq API da so'rovlar chegarasi tugadi. Bir necha soniyadan keyin "
+            "qayta urinib ko'ring."
+        )
+    if "timeout" in lowered or "timed out" in lowered:
+        return AIParseError(
+            "AI xizmati javob bermadi (timeout). Internet aloqasini tekshirib, "
+            "qayta urinib ko'ring."
+        )
+    return AIParseError(f"AI xizmatida xatolik yuz berdi: {message[:300]}")
 
 
 class AIParseError(Exception):
@@ -198,45 +245,60 @@ def parse_removal_ranges(user_text: str, duration: float) -> List[Dict[str, floa
         duration_hms=_format_hms(duration),
     )
 
-    try:
-        client = Groq(api_key=api_key, timeout=90.0, max_retries=1)
-        response = client.chat.completions.create(
-            model=MODEL_NAME,
-            temperature=0,
-            max_tokens=1024,
-            top_p=1,
-            response_format={"type": "json_object"},
-            messages=[
-                {"role": "system", "content": system_prompt},
-                {
-                    "role": "user",
-                    "content": (
-                        f"Video duration: {duration:.3f} seconds.\n"
-                        f"User instruction (may be in any language): {prompt}\n"
-                        "Return only the JSON object with the 'remove' array."
+    messages = [
+        {"role": "system", "content": system_prompt},
+        {
+            "role": "user",
+            "content": (
+                f"Video duration: {duration:.3f} seconds.\n"
+                f"User instruction (may be in any language): {prompt}\n"
+                "Return only the JSON object with the 'remove' array."
+            ),
+        },
+    ]
+
+    client = Groq(api_key=api_key, timeout=90.0, max_retries=1)
+    response = None
+    attempted_models = _model_candidates()
+    for model in attempted_models:
+        json_mode = True
+        while True:
+            try:
+                response = client.chat.completions.create(
+                    model=model,
+                    temperature=0,
+                    max_tokens=1024,
+                    top_p=1,
+                    messages=messages,
+                    **(
+                        {"response_format": {"type": "json_object"}}
+                        if json_mode
+                        else {}
                     ),
-                },
-            ],
+                )
+                break
+            except Exception as exc:  # groq kutubxonasining barcha xatolari shu yerda
+                lowered = str(exc).lower()
+                # Ba'zi modellar JSON rejimini qo'llab-quvvatlamaydi — usiz qayta urinamiz.
+                if json_mode and (
+                    "response_format" in lowered or "json_object" in lowered
+                ):
+                    json_mode = False
+                    continue
+                # Model o'chirilgan/mavjud emas — keyingi modelga o'tamiz.
+                if _is_model_unavailable(str(exc), lowered):
+                    break
+                raise _map_groq_error(exc) from exc
+        if response is not None:
+            break
+
+    if response is None:
+        raise AIParseError(
+            "Groq'da ishlatilgan AI model topilmadi ("
+            + ", ".join(attempted_models)
+            + "). Groq Console'da mavjud modelni tanlab, Render'dagi GROQ_MODEL "
+            "muhit o'zgaruvchisiga yozing yoki deploy'ni yangilang."
         )
-    except Exception as exc:  # groq kutubxonasining barcha xatolari shu yerda ushlanadi
-        message = str(exc)
-        lowered = message.lower()
-        if "401" in message or "authentication" in lowered or "invalid api key" in lowered:
-            raise AIConfigError(
-                "Groq API kaliti qabul qilinmadi. .env faylidagi GROQ_API_KEY ni "
-                "tekshiring (https://console.groq.com/keys)."
-            ) from exc
-        if "429" in message or "rate limit" in lowered:
-            raise AIParseError(
-                "Groq API da so'rovlar chegarasi tugadi. Bir necha soniyadan keyin "
-                "qayta urinib ko'ring."
-            ) from exc
-        if "timeout" in lowered or "timed out" in lowered:
-            raise AIParseError(
-                "AI xizmati javob bermadi (timeout). Internet aloqasini tekshirib, "
-                "qayta urinib ko'ring."
-            ) from exc
-        raise AIParseError(f"AI xizmatida xatolik yuz berdi: {message[:300]}") from exc
 
     try:
         content = response.choices[0].message.content or ""

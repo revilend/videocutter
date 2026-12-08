@@ -13,6 +13,8 @@ services:
     envVars:
       - key: GROQ_API_KEY
         sync: false
+      - key: GROQ_MODEL
+        value: openai/gpt-oss-120b
       - key: MAX_UPLOAD_MB
         value: "0"
       - key: TEMP_TTL_MINUTES

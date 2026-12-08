@@ -8,7 +8,7 @@ qismlarni silliq ulab qaytaradi.
 ai-video-cutter/
 ├── backend/                     Python FastAPI + FFmpeg + Groq
 │   ├── main.py                  API, CORS, job holati, fayl tozalash
-│   ├── ai_parser.py             Groq (llama-3.3-70b-versatile) -> JSON oraliqlar
+│   ├── ai_parser.py             Groq (openai/gpt-oss-120b) -> JSON oraliqlar
 │   ├── video_processor.py       ffprobe tahlili, keep oraliqlar, trim/atrim + concat
 │   ├── templates/index.html     Brauzerda sinash uchun qo'shimcha web UI
 │   ├── requirements.txt
@@ -82,6 +82,7 @@ Environment:
 | Key | Value |
 |---|---|
 | `GROQ_API_KEY` | `gsk_...` |
+| `GROQ_MODEL` | `openai/gpt-oss-120b` (ixtiyoriy, default shu) |
 | `MAX_UPLOAD_MB` | `0` (cheklovsiz) |
 | `TEMP_TTL_MINUTES` | `60` |
 | `FFMPEG_TIMEOUT` | `1800` |
@@ -217,6 +218,7 @@ cd android && ./gradlew assembleDebug
 | Deploy'da `failed to read dockerfile` | Root Directory bo'sh bo'lsa ildiz `Dockerfile` ishlatiladi (repo'da bor). Root Directory = `backend` qilsangiz, Dockerfile Path = `./Dockerfile` |
 | Ilova serverga ulanmaydi | Server URL to'g'rimi? Render uxlagan bo'lsa 30–60 s kuting |
 | `GROQ_API_KEY sozlanmagan` | Backend Environment'ga kalit qo'shib, qayta deploy qiling |
+| `model ... does not exist or you do not have access to it` (404) | Groq modelni o'chirgan. Kod endi default `openai/gpt-oss-120b` ishlatadi va o'chirilgan modelda avtomatik zaxira modelga o'tadi. Baribir chiqsa: Render → Environment → `GROQ_MODEL` = `openai/gpt-oss-120b` → qayta deploy |
 | `Buyruqdan aniq vaqt oralig'i aniqlanmadi` | Buyruqni aniqroq yozing: `03:20 dan 04:30 gacha` |
 | Yuklashda timeout / xotira xatosi | Render bepul tarif disk va RAM'i cheklangan — kichikroq video yoki pullik tarif |
 | APK artifact topilmadi | Actions logida `assembleDebug` xatosini ko'ring; `android/` papkasi commit qilingan bo'lsin |

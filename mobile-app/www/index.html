@@ -206,7 +206,7 @@
         <svg class="mt-0.5 h-4 w-4 shrink-0 text-rose-300" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="10"></circle><path d="M12 8v5"></path><path d="M12 16h.01"></path></svg>
         <div class="min-w-0 flex-1">
           <p class="text-[12px] font-semibold text-rose-200">Xatolik</p>
-          <p id="errorText" class="mt-1 break-words text-[11px] leading-relaxed text-rose-200/85"></p>
+          <p id="errorText" class="mt-1 whitespace-pre-line break-words text-[11px] leading-relaxed text-rose-200/85"></p>
         </div>
         <button id="errorClose" type="button" class="shrink-0 text-rose-300/70" aria-label="Yopish">
           <svg class="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="m6 6 12 12M18 6 6 18"></path></svg>
@@ -362,10 +362,16 @@
         return false;
       }
       setHealthBadge("Tekshirilmoqda…", "idle");
+      if (!silent) $("serverHint").textContent = "Server tekshirilmoqda… (Render bepul tarifda uxlab yotgan bo'lsa 30–60 s kutadi)";
       try {
+        // Render free: 15 daqiqa harakatsizlikdan keyin konteyner uxlaydi va birinchi
+        // so'rov 30–60 s gacha davom etadi. Shuning uchun 12 s emas, 60 s kutamiz.
         const controller = new AbortController();
-        const timer = setTimeout(() => controller.abort(), 12000);
-        const response = await fetch(`${state.base}/api/health`, { signal: controller.signal });
+        const timer = setTimeout(() => controller.abort(), 60000);
+        const response = await fetch(`${state.base}/api/health`, {
+          signal: controller.signal,
+          cache: "no-store",
+        });
         clearTimeout(timer);
         if (!response.ok) throw new Error(`HTTP ${response.status}`);
         const data = await response.json();
@@ -381,9 +387,17 @@
         }
         return true;
       } catch (err) {
+        const reason = err && err.name === "AbortError"
+          ? "60 soniyada javob kelmadi (server uyg'onmayapti yoki manzil xato)"
+          : ((err && err.message) || "tarmoq xatosi");
         setHealthBadge("Ulanmadi", "bad");
-        $("serverHint").textContent = "Serverga ulanib bo'lmadi. Manzil to'g'riligini va internetni tekshiring.";
-        if (!silent) showError("Serverga ulanib bo'lmadi. Manzilni tekshiring: " + state.base);
+        $("serverHint").textContent = `Serverga ulanib bo'lmadi (${state.base}). Sabab: ${reason}.`;
+        if (!silent) showError(
+          `Serverga ulanib bo'lmadi: ${state.base}\n` +
+          `Sabab: ${reason}.\n` +
+          "Tekshiring: 1) manzil Render'dagi haqiqiy URL bilan bir xilmi (oxirida / yo'q); " +
+          "2) telefon shu manzilni brauzerda ocha oladimi; 3) Render servisi \"Live\" holatdami."
+        );
         return false;
       }
     }
@@ -465,6 +479,8 @@
 
         const xhr = new XMLHttpRequest();
         xhr.open("POST", `${state.base}/api/upload`, true);
+        // Katta fayl sekin internetda uzoq ketadi; 10 daqiqa yetarli.
+        xhr.timeout = 600000;
 
         xhr.upload.onprogress = (event) => {
           if (event.lengthComputable) setUploadProgress((event.loaded / event.total) * 90);
@@ -483,12 +499,21 @@
 
         xhr.onerror = () => {
           $("uploadWrap").classList.add("hidden");
-          reject(new Error("Serverga ulanib bo'lmadi. Server URL va internetni tekshiring."));
+          reject(new Error(
+            `Yuklashda tarmoq uzildi: ${state.base}/api/upload\n` +
+            "Sabab odatda: manzil xato, Render servisi uxlab yotgan (30–60 s kutib qayta urinib ko'ring) " +
+            "yoki internet uzilgan."
+          ));
         };
 
         xhr.ontimeout = () => {
           $("uploadWrap").classList.add("hidden");
-          reject(new Error("Yuklash vaqti tugadi. Kattaroq timeout yoki kichikroq video kerak."));
+          reject(new Error("Yuklash vaqti tugadi (10 daqiqa). Internet sekin yoki video juda katta."));
+        };
+
+        xhr.onabort = () => {
+          $("uploadWrap").classList.add("hidden");
+          reject(new Error("Yuklash bekor qilindi."));
         };
 
         xhr.send(form);
@@ -541,9 +566,25 @@
 
       setBusy(true);
       resetResult();
-      showStatus("Video yuklanmoqda…", 5);
+      showStatus("Server tekshirilmoqda…", 2);
 
       try {
+        // Server uxlab yotgan bo'lsa avval uyg'otamiz — aks holda upload tarmoq
+        // xatosi bilan tushib qoladi va sabab tushunarsiz bo'ladi.
+        let online = await checkHealth(true);
+        if (!online) {
+          showStatus("Server uyg'onmoqda…", 3);
+          await sleep(5000);
+          online = await checkHealth(true);
+        }
+        if (!online) {
+          throw new Error(
+            `Server javob bermadi: ${state.base}/api/health\n` +
+            "Render servisi uxlab yotgan (30–60 s kutib qayta urinib ko'ring) yoki Server URL xato."
+          );
+        }
+
+        showStatus("Video yuklanmoqda…", 5);
         const uploaded = await uploadFile();
         state.videoId = uploaded.video_id;
         state.duration = Number(uploaded.duration) || 0;

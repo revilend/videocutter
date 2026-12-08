@@ -213,6 +213,8 @@ cd android && ./gradlew assembleDebug
 | Muammo | Yechim |
 |---|---|
 | `ffmpeg topilmadi` | FFmpeg o'rnatilganini tekshiring, Docker image'da u bor |
+| Ilovada "Serverga ulanib bo'lmadi" | 1) Server URL Render'dagi haqiqiy manzil bilan **aynan** bir xilmi (oxirida `/` yo'q); 2) telefondagi brauzerda `https://<manzil>/api/health` ochib ko'ring; 3) Render servisi **Live** holatdami. Render free 15 daq. harakatsizlikdan keyin uxlaydi — birinchi so'rov 30–60 s, ilova endi 60 s kutadi va qayta urinadi |
+| Deploy'da `failed to read dockerfile` | Root Directory bo'sh bo'lsa ildiz `Dockerfile` ishlatiladi (repo'da bor). Root Directory = `backend` qilsangiz, Dockerfile Path = `./Dockerfile` |
 | Ilova serverga ulanmaydi | Server URL to'g'rimi? Render uxlagan bo'lsa 30–60 s kuting |
 | `GROQ_API_KEY sozlanmagan` | Backend Environment'ga kalit qo'shib, qayta deploy qiling |
 | `Buyruqdan aniq vaqt oralig'i aniqlanmadi` | Buyruqni aniqroq yozing: `03:20 dan 04:30 gacha` |

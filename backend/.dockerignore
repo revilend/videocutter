@@ -1,0 +1,10 @@
+.venv
+venv
+__pycache__
+*.pyc
+.env
+uploads
+outputs
+*.log
+.git
+.gitignore

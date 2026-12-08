@@ -1,1 +1,220 @@
-# videocutter
+# AI Video Cutter
+
+Videoni **oddiy inson tilida** kesadigan loyiha: Android ilova video yuboradi, Python backend
+matnli buyruqni AI bilan tushunadi, FFmpeg keraksiz joylarni qirqib tashlaydi va qolgan
+qismlarni silliq ulab qaytaradi.
+
+```
+ai-video-cutter/
+├── backend/                     Python FastAPI + FFmpeg + Groq
+│   ├── main.py                  API, CORS, job holati, fayl tozalash
+│   ├── ai_parser.py             Groq (llama-3.3-70b-versatile) -> JSON oraliqlar
+│   ├── video_processor.py       ffprobe tahlili, keep oraliqlar, trim/atrim + concat
+│   ├── templates/index.html     Brauzerda sinash uchun qo'shimcha web UI
+│   ├── requirements.txt
+│   ├── Dockerfile               Render / Railway uchun tayyor image
+│   └── .env.example
+├── mobile-app/                  Capacitor 6 Android ilova
+│   ├── www/index.html           Mobil Dark Mode UI
+│   ├── package.json
+│   ├── capacitor.config.json    uz.revilend.aivideocutter / AI Video Cutter
+│   └── android/                 `npx cap add android` natijasi (ruxsatlar qo'shilgan)
+├── .github/workflows/build-apk.yml   push(main) -> APK artifact
+├── render.yaml                  Render Blueprint (1 klik deploy)
+└── README.md
+```
+
+---
+
+## 1. Backend
+
+### 1.1 Lokal ishga tushirish
+
+Talablar: **Python 3.10+**, **FFmpeg + ffprobe**.
+
+```bash
+cd backend
+python3 -m venv .venv && source .venv/bin/activate    # Windows: .venv\Scripts\activate
+pip install -r requirements.txt
+
+cp .env.example .env        # Windows: copy .env.example .env
+# .env ichida: GROQ_API_KEY=gsk_...   (https://console.groq.com/keys)
+
+uvicorn main:app --reload --host 0.0.0.0 --port 8000
+```
+
+- API: <http://127.0.0.1:8000>
+- Brauzer UI (sinash uchun): <http://127.0.0.1:8000/>
+- Health: <http://127.0.0.1:8000/api/health>
+
+FFmpeg o'rnatish: `brew install ffmpeg` (macOS), `sudo apt install ffmpeg` (Ubuntu),
+`winget install Gyan.FFmpeg` (Windows).
+
+### 1.2 Docker bilan
+
+```bash
+cd backend
+docker build -t ai-video-cutter-api .
+docker run -p 8000:8000 -e GROQ_API_KEY=gsk_... ai-video-cutter-api
+```
+
+Image ichida FFmpeg bor, shuning uchun host'ga hech narsa o'rnatish kerak emas.
+
+### 1.3 Render.com ga deploy (1 klik)
+
+**A variant — Blueprint (tavsiya):** repo'ni GitHub'ga push qilgach,
+Render → **New +** → **Blueprint** → reponi tanlang. `render.yaml` avtomatik o'qiladi.
+Keyin `GROQ_API_KEY` ni **Environment** bo'limida qo'shing (Blueprint `sync: false` qilgani uchun
+qiymat so'raladi).
+
+**B variant — qo'lda:** Render → **New +** → **Web Service** → repo →
+**Runtime: Docker**, **Dockerfile Path:** `backend/Dockerfile`,
+**Docker Context:** `backend` → Environment:
+
+| Key | Value |
+|---|---|
+| `GROQ_API_KEY` | `gsk_...` |
+| `MAX_UPLOAD_MB` | `0` (cheklovsiz) |
+| `TEMP_TTL_MINUTES` | `60` |
+| `FFMPEG_TIMEOUT` | `1800` |
+
+Deploy tugagach manzil shunday bo'ladi: `https://ai-video-cutter-api.onrender.com`.
+Tekshirish: `https://<manzil>/api/health` → `{"status":"ok","groq_configured":true,...}`.
+
+**Railway:** repo'ni ulang → Railway `backend/Dockerfile` ni o'zi topadi →
+**Variables** bo'limiga `GROQ_API_KEY` qo'shing → **Settings → Networking → Generate Domain**.
+
+> Render bepul tarifda konteyner 15 daqiqa harakatsizlikdan keyin uxlaydi (birinchi so'rov
+> 30–60 s kutiladi), disk va RAM esa cheklangan. Backend'da yuklash hajmiga dasturiy cheklov
+> yo'q, lekin juda katta videolar uchun pullik tarif (ko'proq disk/RAM) tanlang.
+>
+> Yuklash cheklovini qaytarish kerak bo'lsa: `MAX_UPLOAD_MB=500` (MB da) qo'ying.
+
+### 1.4 API
+
+| Metod | Manzil | Tavsif |
+|---|---|---|
+| `GET` | `/` | Brauzer UI (ixtiyoriy) |
+| `GET` | `/api/health` | `{status, groq_configured, max_upload_mb}` |
+| `POST` | `/api/upload` | `multipart/form-data` maydon: `file` → `{video_id, duration, has_audio, video_url, …}` |
+| `POST` | `/api/process` | `{"video_id":"…","prompt":"03:20 dan 04:30 gacha kes"}` → `{job_id}` |
+| `GET` | `/api/jobs/{job_id}` | `status`: `running` / `done` / `error`, `stage`, `progress`, `result` |
+| `GET` | `/files/uploads/…` | Yuklangan video (preview) |
+| `GET` | `/files/outputs/…` | Tayyor kesilgan video |
+
+CORS barcha manzillar uchun ochiq (`allow_origins=["*"]`), shuning uchun Capacitor WebView
+(`https://localhost`) bemalol so'rov yuboradi.
+
+Ishlash mantiqi: `ffprobe` → davomiylik/audio → Groq `{"remove":[{"start","end"}]}` →
+`keep` oraliqlar → bitta FFmpeg `filter_complex` (`trim`/`atrim` + `concat`) →
+`outputs/<id>_cut.mp4`. Eski fayllar TTL bo'yicha avtomatik o'chiriladi.
+
+---
+
+## 2. Android ilova (APK)
+
+### 2.1 Loyihani tayyorlash
+
+Android platformasi allaqachon qo'shilgan (`mobile-app/android/`). Qayta yig'ish kerak bo'lsa:
+
+```bash
+cd mobile-app
+npm install
+npx cap sync android        # www -> android/app/src/main/assets/public
+```
+
+### 2.2 GitHub Actions orqali APK yig'ish
+
+```bash
+git add .
+git commit -m "AI Video Cutter: backend + Capacitor Android app"
+git branch -M main
+git remote add origin https://github.com/<user>/<repo>.git
+git push -u origin main
+```
+
+`main` branchga push bo'lishi bilan `.github/workflows/build-apk.yml` ishga tushadi:
+
+1. Node.js 20, Java 17 (Temurin), Android SDK 34 o'rnatiladi
+2. `npm ci` → `npx cap sync android` → `./gradlew assembleDebug`
+3. `app-debug.apk` → **`AI-Video-Cutter.apk`** nomi bilan artifactga yuklanadi
+
+APK'ni olish: GitHub → **Actions** → **Build Android APK** → oxirgi run →
+**Artifacts** → **AI-Video-Cutter-APK** (zip ichida `AI-Video-Cutter.apk`).
+
+Telefonda o'rnatish: APK'ni telefonga ko'chirib oching va "Noma'lum manbalardan o'rnatish"ga
+ruxsat bering (debug imzo bilan imzolangan).
+
+### 2.3 Ilovani sozlash
+
+1. Ilovani oching → yuqoridagi ⚙️ tugmasi → **Server URL** ga backend manzilini yozing:
+   `https://ai-video-cutter-api.onrender.com` → **Saqlash**.
+   Manzil `localStorage`da saqlanadi va keyingi ochilishda esda qoladi.
+2. Holat belgisi: **Server tayyor** (yashil) — hammasi joyida; **Kalit yo'q** (sariq) —
+   backend'da `GROQ_API_KEY` qo'shilmagan.
+3. **Videoni tanlash** → galereya/fayllardan video.
+4. Buyruqni yozing, masalan:
+   *03:20 dan 04:30 gacha kesib tashla, keyin 08:10 dan 08:25 gacha va oxirgi 15 soniya.*
+5. **Videoni kesishni boshlash** → yuklash/AI/FFmpeg jarayoni foizlar bilan ko'rsatiladi.
+6. Tayyor videoni ilovada ko'rish yoki **Yuklab olish / Saqlash** (Android ulashish oynasi orqali
+   telefonga saqlash yoki boshqa ilovaga yuborish) mumkin.
+
+### 2.4 Ruxsatlar (`AndroidManifest.xml`)
+
+```xml
+INTERNET
+ACCESS_NETWORK_STATE
+READ_MEDIA_VIDEO                                  <!-- Android 13+ -->
+READ_EXTERNAL_STORAGE  (maxSdkVersion=32)         <!-- Android 12 va eski -->
+WRITE_EXTERNAL_STORAGE (maxSdkVersion=28)         <!-- Android 9 va eski -->
+```
+
+`android:usesCleartextTraffic="true"` ham qo'shilgan — shu tufayli `http://` (masalan
+`http://10.0.2.2:8000` emulyator manzili yoki lokal Wi-Fi server) bilan ham ishlaydi.
+Render/Railway `https://` beradi, u har holatda ishlaydi.
+
+### 2.5 Ilova qanday ishlaydi
+
+- `www/index.html` — sof HTML/CSS/JS (Tailwind CDN), bundler yo'q.
+- Yuklash: `XMLHttpRequest` + `FormData` (progress bilan).
+- Holat: `GET /api/jobs/{id}` har 0.9 sekundda so'raladi.
+- Yuklab olish (native): `@capacitor/filesystem` `downloadFile()` → kesh →
+  `@capacitor/share` bilan ulashish oynasi. Xato bo'lsa `@capacitor/browser` bilan ochiladi.
+- `@capacitor/browser`, `@capacitor/filesystem`, `@capacitor/share` — `cap sync` bilan
+  avtomatik ro'yxatga olinadi.
+
+---
+
+## 3. Foydali buyruqlar
+
+```bash
+# backend
+cd backend && uvicorn main:app --reload --port 8000
+docker build -t avc-api ./backend
+
+# mobile
+cd mobile-app
+npm install
+npx cap sync android
+npx cap open android          # Android Studio (agar o'rnatilgan bo'lsa)
+cd android && ./gradlew assembleDebug
+```
+
+## 4. Muammolar
+
+| Muammo | Yechim |
+|---|---|
+| `ffmpeg topilmadi` | FFmpeg o'rnatilganini tekshiring, Docker image'da u bor |
+| Ilova serverga ulanmaydi | Server URL to'g'rimi? Render uxlagan bo'lsa 30–60 s kuting |
+| `GROQ_API_KEY sozlanmagan` | Backend Environment'ga kalit qo'shib, qayta deploy qiling |
+| `Buyruqdan aniq vaqt oralig'i aniqlanmadi` | Buyruqni aniqroq yozing: `03:20 dan 04:30 gacha` |
+| Yuklashda timeout / xotira xatosi | Render bepul tarif disk va RAM'i cheklangan — kichikroq video yoki pullik tarif |
+| APK artifact topilmadi | Actions logida `assembleDebug` xatosini ko'ring; `android/` papkasi commit qilingan bo'lsin |
+| Release APK kerak | `android/app/build.gradle` da `signingConfigs` qo'shib, keystore bilan `assembleRelease` qiling |
+
+## 5. Eslatmalar
+
+- `backend/uploads/` va `backend/outputs/` vaqtinchalik, `.gitignore`da.
+- API'da autentifikatsiya yo'q — shaxsiy foydalanish uchun. Ommaviy foydalanish uchun
+  API kalit, navbat (queue) va fayl saqlashni S3/R2 ga chiqarish tavsiya etiladi.
+- Debug APK o'rnatish uchun qulay; Play Store uchun release imzo (keystore) kerak.

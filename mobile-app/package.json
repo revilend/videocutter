@@ -1,0 +1,22 @@
+{
+  "name": "ai-video-cutter-mobile",
+  "version": "1.0.0",
+  "private": true,
+  "description": "AI Video Cutter — Capacitor 6 Android ilovasi (uz.revilend.aivideocutter)",
+  "scripts": {
+    "sync:android": "cap sync android",
+    "open:android": "cap open android",
+    "add:android": "cap add android",
+    "build:apk": "cd android && ./gradlew assembleDebug"
+  },
+  "dependencies": {
+    "@capacitor/android": "6.2.4",
+    "@capacitor/browser": "^6.0.0",
+    "@capacitor/core": "6.2.4",
+    "@capacitor/filesystem": "6.0.4",
+    "@capacitor/share": "6.0.4"
+  },
+  "devDependencies": {
+    "@capacitor/cli": "6.2.4"
+  }
+}

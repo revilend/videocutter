@@ -1,0 +1,23 @@
+# Render.com Blueprint — repo'ni ulab "New Blueprint" tanlasangiz shu fayl o'qiladi.
+# Railway uchun shunchaki repo'ni ulang: Dockerfile avtomatik topiladi.
+services:
+  - type: web
+    name: ai-video-cutter-api
+    runtime: docker
+    plan: free
+    region: frankfurt
+    dockerfilePath: ./backend/Dockerfile
+    dockerContext: ./backend
+    healthCheckPath: /api/health
+    autoDeploy: true
+    envVars:
+      - key: GROQ_API_KEY
+        sync: false
+      - key: MAX_UPLOAD_MB
+        value: "0"
+      - key: TEMP_TTL_MINUTES
+        value: "60"
+      - key: FFMPEG_TIMEOUT
+        value: "1800"
+      - key: PYTHON_VERSION
+        value: "3.12"

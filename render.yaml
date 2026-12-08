@@ -19,5 +19,3 @@ services:
         value: "60"
       - key: FFMPEG_TIMEOUT
         value: "1800"
-      - key: PYTHON_VERSION
-        value: "3.12"

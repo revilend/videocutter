@@ -4,11 +4,9 @@ import android.app.Activity;
 import android.content.ContentValues;
 import android.content.Intent;
 import android.database.Cursor;
-import android.media.MediaCodec;
 import android.media.MediaExtractor;
 import android.media.MediaFormat;
 import android.media.MediaMetadataRetriever;
-import android.media.MediaMuxer;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Environment;
@@ -18,6 +16,10 @@ import android.provider.OpenableColumns;
 
 import androidx.activity.result.ActivityResult;
 
+import com.arthenica.ffmpegkit.FFmpegKit;
+import com.arthenica.ffmpegkit.FFmpegKitConfig;
+import com.arthenica.ffmpegkit.FFmpegSession;
+import com.arthenica.ffmpegkit.ReturnCode;
 import com.getcapacitor.JSArray;
 import com.getcapacitor.JSObject;
 import com.getcapacitor.Plugin;
@@ -28,14 +30,16 @@ import com.getcapacitor.annotation.CapacitorPlugin;
 
 import org.json.JSONObject;
 
+import java.io.BufferedWriter;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
+import java.io.FileWriter;
 import java.io.InputStream;
 import java.io.OutputStream;
-import java.nio.ByteBuffer;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
@@ -43,6 +47,28 @@ import java.util.concurrent.Executors;
 public class VideoCutterPlugin extends Plugin {
 
     private final ExecutorService executor = Executors.newSingleThreadExecutor();
+
+    private static class CutPiece {
+        final double startSec;
+        final double endSec;
+        final boolean streamCopy;
+
+        CutPiece(double startSec, double endSec, boolean streamCopy) {
+            this.startSec = startSec;
+            this.endSec = endSec;
+            this.streamCopy = streamCopy;
+        }
+    }
+
+    private static class MediaMeta {
+        String videoMime = "";
+        boolean hasAudio = false;
+        int audioSampleRate = 44100;
+        int audioChannels = 2;
+        int rotation = 0;
+        double durationSec = 0.0;
+        List<CutPiece> smartPieces = new ArrayList<>();
+    }
 
     @PluginMethod
     public void pickVideo(PluginCall call) {
@@ -167,52 +193,121 @@ public class VideoCutterPlugin extends Plugin {
         notifyListeners("cutProgress", data);
     }
 
-    private void performCut(PluginCall call, Uri sourceUri, String originalName, List<double[]> ranges) {
-        MediaExtractor videoExtractor = new MediaExtractor();
-        MediaExtractor audioExtractor = new MediaExtractor();
-        MediaMuxer muxer = null;
-        ParcelFileDescriptor pfdVideo = null;
-        ParcelFileDescriptor pfdAudio = null;
-        File tempOut = null;
-
+    private MediaMeta inspectMedia(Uri sourceUri, List<double[]> ranges) throws Exception {
+        MediaMeta meta = new MediaMeta();
+        MediaExtractor extractor = new MediaExtractor();
+        ParcelFileDescriptor pfd = null;
         try {
-            emitProgress(5, "Kino ochilmoqda…");
-            pfdVideo = getContext().getContentResolver().openFileDescriptor(sourceUri, "r");
-            pfdAudio = getContext().getContentResolver().openFileDescriptor(sourceUri, "r");
-            if (pfdVideo == null || pfdAudio == null) {
-                call.reject("Video faylni o'qib bo'lmadi.");
-                return;
+            pfd = getContext().getContentResolver().openFileDescriptor(sourceUri, "r");
+            if (pfd == null) {
+                throw new Exception("Video faylni o'qib bo'lmadi.");
             }
-
-            videoExtractor.setDataSource(pfdVideo.getFileDescriptor());
-            audioExtractor.setDataSource(pfdAudio.getFileDescriptor());
+            extractor.setDataSource(pfd.getFileDescriptor());
 
             int videoTrackIdx = -1;
-            int audioTrackIdx = -1;
-            MediaFormat videoFormat = null;
-            MediaFormat audioFormat = null;
+            MediaFormat videoFmt = null;
+            MediaFormat audioFmt = null;
 
-            for (int i = 0; i < videoExtractor.getTrackCount(); i++) {
-                MediaFormat fmt = videoExtractor.getTrackFormat(i);
+            for (int i = 0; i < extractor.getTrackCount(); i++) {
+                MediaFormat fmt = extractor.getTrackFormat(i);
                 String mime = fmt.getString(MediaFormat.KEY_MIME);
                 if (mime != null && mime.startsWith("video/") && videoTrackIdx == -1) {
                     videoTrackIdx = i;
-                    videoFormat = fmt;
-                } else if (mime != null && mime.startsWith("audio/") && audioTrackIdx == -1) {
-                    audioTrackIdx = i;
-                    audioFormat = fmt;
+                    videoFmt = fmt;
+                    meta.videoMime = mime;
+                } else if (mime != null && mime.startsWith("audio/") && !meta.hasAudio) {
+                    meta.hasAudio = true;
+                    audioFmt = fmt;
                 }
             }
 
-            if (videoTrackIdx == -1 || videoFormat == null) {
-                call.reject("Faylda video oqimi topilmadi.");
-                return;
+            if (videoTrackIdx == -1 || videoFmt == null) {
+                throw new Exception("Faylda video oqimi topilmadi.");
             }
 
-            videoExtractor.selectTrack(videoTrackIdx);
-            if (audioTrackIdx >= 0) {
-                audioExtractor.selectTrack(audioTrackIdx);
+            if (videoFmt.containsKey(MediaFormat.KEY_DURATION)) {
+                meta.durationSec = videoFmt.getLong(MediaFormat.KEY_DURATION) / 1_000_000.0;
             }
+            if (videoFmt.containsKey(MediaFormat.KEY_ROTATION)) {
+                meta.rotation = videoFmt.getInteger(MediaFormat.KEY_ROTATION);
+            }
+            if (audioFmt != null) {
+                if (audioFmt.containsKey(MediaFormat.KEY_SAMPLE_RATE)) {
+                    meta.audioSampleRate = audioFmt.getInteger(MediaFormat.KEY_SAMPLE_RATE);
+                }
+                if (audioFmt.containsKey(MediaFormat.KEY_CHANNEL_COUNT)) {
+                    meta.audioChannels = audioFmt.getInteger(MediaFormat.KEY_CHANNEL_COUNT);
+                }
+            }
+
+            boolean smartCapable = ("video/avc".equalsIgnoreCase(meta.videoMime)
+                    || "video/hevc".equalsIgnoreCase(meta.videoMime))
+                    && meta.rotation == 0;
+
+            if (smartCapable) {
+                extractor.selectTrack(videoTrackIdx);
+                for (double[] r : ranges) {
+                    double segStart = r[0];
+                    double segEnd = r[1];
+                    double segLen = segEnd - segStart;
+
+                    if (segLen < 2.5) {
+                        meta.smartPieces.add(new CutPiece(segStart, segEnd, false));
+                        continue;
+                    }
+
+                    double kStartSec;
+                    if (segStart <= 0.05) {
+                        kStartSec = 0.0;
+                    } else {
+                        long startUs = (long) (segStart * 1_000_000.0);
+                        extractor.seekTo(startUs, MediaExtractor.SEEK_TO_NEXT_SYNC);
+                        long kUs = extractor.getSampleTime();
+                        kStartSec = kUs > startUs ? (kUs / 1_000_000.0) : segEnd;
+                    }
+
+                    boolean toEndOfVideo = meta.durationSec > 0 && segEnd >= (meta.durationSec - 0.15);
+                    double kEndSec;
+                    if (toEndOfVideo) {
+                        kEndSec = segEnd;
+                    } else {
+                        long endUs = (long) (segEnd * 1_000_000.0);
+                        extractor.seekTo(endUs, MediaExtractor.SEEK_TO_PREVIOUS_SYNC);
+                        long kUs = extractor.getSampleTime();
+                        kEndSec = (kUs > 0 && kUs <= endUs) ? (kUs / 1_000_000.0) : segStart;
+                    }
+
+                    if (kEndSec - kStartSec < 2.0) {
+                        meta.smartPieces.add(new CutPiece(segStart, segEnd, false));
+                    } else {
+                        if (kStartSec - segStart > 0.04) {
+                            meta.smartPieces.add(new CutPiece(segStart, kStartSec, false));
+                        }
+                        meta.smartPieces.add(new CutPiece(kStartSec, kEndSec, true));
+                        if (!toEndOfVideo && (segEnd - kEndSec > 0.04)) {
+                            meta.smartPieces.add(new CutPiece(kEndSec, segEnd, false));
+                        }
+                    }
+                }
+            } else {
+                for (double[] r : ranges) {
+                    meta.smartPieces.add(new CutPiece(r[0], r[1], false));
+                }
+            }
+        } finally {
+            try { extractor.release(); } catch (Exception ignored) {}
+            try { if (pfd != null) pfd.close(); } catch (Exception ignored) {}
+        }
+        return meta;
+    }
+
+    private void performCut(PluginCall call, Uri sourceUri, String originalName, List<double[]> ranges) {
+        File cacheDir = null;
+        File tempOut = null;
+
+        try {
+            emitProgress(4, "Kino tahlil qilinmoqda…");
+            MediaMeta meta = inspectMedia(sourceUri, ranges);
 
             String baseStem = originalName.replaceAll("\\.[^.]+$", "").replaceAll("[^A-Za-z0-9._-]+", "_");
             if (baseStem.isEmpty()) baseStem = "video";
@@ -221,179 +316,208 @@ public class VideoCutterPlugin extends Plugin {
 
             File baseCache = getContext().getExternalCacheDir();
             if (baseCache == null) baseCache = getContext().getCacheDir();
-            File cacheDir = new File(baseCache, "cuts");
+            cacheDir = new File(baseCache, "cuts");
             if (!cacheDir.exists()) cacheDir.mkdirs();
-            // Eski qolib ketgan vaqtinchalik fayllarni tozalash
-            File[] oldFiles = cacheDir.listFiles();
-            if (oldFiles != null) {
-                for (File f : oldFiles) {
-                    f.delete();
-                }
-            }
+            cleanupDir(cacheDir);
+
             tempOut = new File(cacheDir, outFileName);
-
-            muxer = new MediaMuxer(tempOut.getAbsolutePath(), MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4);
-            int muxVideoTrack = muxer.addTrack(videoFormat);
-            int muxAudioTrack = -1;
-            boolean hasAudio = false;
-            if (audioTrackIdx >= 0 && audioFormat != null) {
-                try {
-                    muxAudioTrack = muxer.addTrack(audioFormat);
-                    hasAudio = true;
-                } catch (Exception ignored) {
-                    hasAudio = false;
-                }
-            }
-
-            if (videoFormat.containsKey(MediaFormat.KEY_ROTATION)) {
-                muxer.setOrientationHint(videoFormat.getInteger(MediaFormat.KEY_ROTATION));
-            }
-
-            muxer.start();
 
             double totalKeepSec = 0.0;
             for (double[] r : ranges) totalKeepSec += (r[1] - r[0]);
             if (totalKeepSec <= 0.0) totalKeepSec = 1.0;
 
-            int bufferSize = 4 * 1024 * 1024;
-            if (videoFormat.containsKey(MediaFormat.KEY_MAX_INPUT_SIZE)) {
-                bufferSize = Math.max(bufferSize, videoFormat.getInteger(MediaFormat.KEY_MAX_INPUT_SIZE));
-            }
-            ByteBuffer buffer = ByteBuffer.allocate(bufferSize);
-            MediaCodec.BufferInfo info = new MediaCodec.BufferInfo();
-
-            long videoPtsOffsetUs = 0L;
-            long audioPtsOffsetUs = 0L;
-            long lastVideoPtsUs = -1L;
-            long lastAudioPtsUs = -1L;
-            double doneSec = 0.0;
-            int lastReportedPct = 5;
-
-            for (int segIdx = 0; segIdx < ranges.size(); segIdx++) {
-                double[] seg = ranges.get(segIdx);
-                long startUs = (long) (seg[0] * 1_000_000.0);
-                long endUs = (long) (seg[1] * 1_000_000.0);
-
-                videoExtractor.seekTo(startUs, MediaExtractor.SEEK_TO_PREVIOUS_SYNC);
-                long firstVideoSampleUs = -1L;
-                long maxSegVideoPtsUs = videoPtsOffsetUs;
-
-                while (true) {
-                    buffer.clear();
-                    int sampleSize = videoExtractor.readSampleData(buffer, 0);
-                    if (sampleSize < 0) break;
-
-                    long sampleTimeUs = videoExtractor.getSampleTime();
-                    if (sampleTimeUs < 0) break;
-                    if (firstVideoSampleUs < 0) {
-                        firstVideoSampleUs = sampleTimeUs;
-                    }
-                    if (sampleTimeUs > endUs) break;
-
-                    long deltaUs = Math.max(0L, sampleTimeUs - firstVideoSampleUs);
-                    long outPtsUs = videoPtsOffsetUs + deltaUs;
-                    // B-frame'lar sababli PTS orqaga qaytmasligi uchun qat'iy o'suvchi tartib
-                    if (outPtsUs <= lastVideoPtsUs) {
-                        outPtsUs = lastVideoPtsUs + 1000L;
-                    }
-                    lastVideoPtsUs = outPtsUs;
-                    if (outPtsUs > maxSegVideoPtsUs) {
-                        maxSegVideoPtsUs = outPtsUs;
-                    }
-
-                    buffer.position(0);
-                    buffer.limit(sampleSize);
-                    info.offset = 0;
-                    info.size = sampleSize;
-                    info.presentationTimeUs = outPtsUs;
-                    info.flags = mapSampleFlags(videoExtractor.getSampleFlags());
-                    muxer.writeSampleData(muxVideoTrack, buffer, info);
-                    videoExtractor.advance();
-
-                    int pct = 10 + (int) (((doneSec + (deltaUs / 1_000_000.0)) / totalKeepSec) * 80.0);
-                    if (pct > lastReportedPct + 2) {
-                        lastReportedPct = pct;
-                        emitProgress(pct, "Telefonda kesilmoqda… (" + (segIdx + 1) + "/" + ranges.size() + ")");
-                    }
+            boolean ok = runPiecesPipeline(sourceUri, meta, meta.smartPieces, cacheDir, tempOut, totalKeepSec);
+            if (!ok) {
+                cleanupPartsOnly(cacheDir, tempOut);
+                List<CutPiece> fallbackPieces = new ArrayList<>();
+                for (double[] r : ranges) {
+                    fallbackPieces.add(new CutPiece(r[0], r[1], false));
                 }
-
-                long nextOffsetUs = Math.max(videoPtsOffsetUs + 33_333L, maxSegVideoPtsUs + 33_333L);
-
-                if (hasAudio && firstVideoSampleUs >= 0) {
-                    audioExtractor.seekTo(firstVideoSampleUs, MediaExtractor.SEEK_TO_CLOSEST_SYNC);
-                    long firstAudioSampleUs = -1L;
-                    while (true) {
-                        buffer.clear();
-                        int sampleSize = audioExtractor.readSampleData(buffer, 0);
-                        if (sampleSize < 0) break;
-
-                        long sampleTimeUs = audioExtractor.getSampleTime();
-                        if (sampleTimeUs < 0) break;
-                        if (firstAudioSampleUs < 0) {
-                            firstAudioSampleUs = sampleTimeUs;
-                        }
-                        if (sampleTimeUs > endUs) break;
-
-                        long deltaUs = Math.max(0L, sampleTimeUs - firstAudioSampleUs);
-                        long outAudioPtsUs = audioPtsOffsetUs + deltaUs;
-                        if (outAudioPtsUs <= lastAudioPtsUs) {
-                            outAudioPtsUs = lastAudioPtsUs + 1000L;
-                        }
-                        lastAudioPtsUs = outAudioPtsUs;
-
-                        buffer.position(0);
-                        buffer.limit(sampleSize);
-                        info.offset = 0;
-                        info.size = sampleSize;
-                        info.presentationTimeUs = outAudioPtsUs;
-                        info.flags = mapSampleFlags(audioExtractor.getSampleFlags());
-                        muxer.writeSampleData(muxAudioTrack, buffer, info);
-                        audioExtractor.advance();
-                    }
+                ok = runPiecesPipeline(sourceUri, meta, fallbackPieces, cacheDir, tempOut, totalKeepSec);
+                if (!ok) {
+                    call.reject("FFmpeg bilan kesishda xatolik yuz berdi.");
+                    return;
                 }
-
-                videoPtsOffsetUs = nextOffsetUs;
-                audioPtsOffsetUs = Math.max(nextOffsetUs, lastAudioPtsUs + 21_333L);
-                doneSec += (seg[1] - seg[0]);
             }
 
-            emitProgress(94, "Downloads papkasiga saqlanmoqda…");
-            muxer.stop();
-            muxer.release();
-            muxer = null;
-
+            emitProgress(95, "Downloads papkasiga saqlanmoqda…");
             String savedUriStr = saveToDownloads(tempOut, outFileName);
             long outSize = tempOut.length();
-            double outDuration = videoPtsOffsetUs / 1_000_000.0;
-            tempOut.delete();
 
             emitProgress(100, "Tayyor!");
             JSObject res = new JSObject();
             res.put("savedUri", savedUriStr);
             res.put("filename", outFileName);
             res.put("sizeBytes", outSize);
-            res.put("outputDuration", Math.round(outDuration * 1000.0) / 1000.0);
+            res.put("outputDuration", Math.round(totalKeepSec * 1000.0) / 1000.0);
             call.resolve(res);
         } catch (Exception e) {
             call.reject("Telefonda kesishda xatolik: " + e.getMessage());
         } finally {
-            try { if (muxer != null) { muxer.stop(); muxer.release(); } } catch (Exception ignored) {}
-            try { videoExtractor.release(); } catch (Exception ignored) {}
-            try { audioExtractor.release(); } catch (Exception ignored) {}
-            try { if (pfdVideo != null) pfdVideo.close(); } catch (Exception ignored) {}
-            try { if (pfdAudio != null) pfdAudio.close(); } catch (Exception ignored) {}
-            if (tempOut != null && tempOut.exists()) {
-                tempOut.delete();
+            FFmpegKitConfig.enableStatisticsCallback(null);
+            if (cacheDir != null) {
+                cleanupDir(cacheDir);
             }
         }
     }
 
-    private int mapSampleFlags(int extractorFlags) {
-        int flags = 0;
-        if ((extractorFlags & MediaExtractor.SAMPLE_FLAG_SYNC) != 0) {
-            flags |= MediaCodec.BUFFER_FLAG_KEY_FRAME;
+    private boolean runPiecesPipeline(
+            Uri sourceUri,
+            MediaMeta meta,
+            List<CutPiece> pieces,
+            File cacheDir,
+            File tempOut,
+            double totalKeepSec
+    ) throws Exception {
+        List<File> partFiles = new ArrayList<>();
+        final double[] doneSec = {0.0};
+        final int[] lastPct = {8};
+
+        boolean isHevc = "video/hevc".equalsIgnoreCase(meta.videoMime);
+        String vEnc = isHevc ? "libx265" : "libx264";
+        String bsfVideo = isHevc ? "hevc_mp4toannexb" : "h264_mp4toannexb";
+
+        for (int i = 0; i < pieces.size(); i++) {
+            CutPiece p = pieces.get(i);
+            double pieceDur = Math.max(0.05, p.endSec - p.startSec);
+            File partFile = new File(cacheDir, "part_" + i + ".ts");
+            partFiles.add(partFile);
+
+            final int pieceIdx = i;
+            final double baseDone = doneSec[0];
+            FFmpegKitConfig.enableStatisticsCallback(stats -> {
+                if (stats == null) return;
+                double curSec = Math.max(0.0, stats.getTime() / 1000.0);
+                double frac = Math.min(1.0, (baseDone + Math.min(pieceDur, curSec)) / totalKeepSec);
+                int pct = 8 + (int) (frac * 80.0);
+                if (pct > lastPct[0]) {
+                    lastPct[0] = pct;
+                    emitProgress(pct, p.streamCopy
+                            ? "Asosiy qism ko'chirilmoqda… (" + (pieceIdx + 1) + "/" + pieces.size() + ")"
+                            : "Aniq kadr kesilmoqda… (" + (pieceIdx + 1) + "/" + pieces.size() + ")");
+                }
+            });
+
+            String safIn = FFmpegKitConfig.getSafParameterForRead(getContext(), sourceUri);
+            List<String> cmd = new ArrayList<>();
+
+            if (p.streamCopy) {
+                double seekSec = p.startSec > 0.05 ? (p.startSec + 0.002) : 0.0;
+                cmd.add("-ss");
+                cmd.add(String.format(Locale.US, "%.3f", seekSec));
+                cmd.add("-i");
+                cmd.add(safIn);
+                cmd.add("-t");
+                cmd.add(String.format(Locale.US, "%.3f", pieceDur));
+                cmd.add("-map");
+                cmd.add("0:v:0");
+                if (meta.hasAudio) {
+                    cmd.add("-map");
+                    cmd.add("0:a:0");
+                }
+                cmd.add("-c");
+                cmd.add("copy");
+                cmd.add("-bsf:v");
+                cmd.add(bsfVideo);
+                cmd.add("-avoid_negative_ts");
+                cmd.add("make_zero");
+                cmd.add("-f");
+                cmd.add("mpegts");
+                cmd.add("-y");
+                cmd.add(partFile.getAbsolutePath());
+            } else {
+                cmd.add("-ss");
+                cmd.add(String.format(Locale.US, "%.3f", p.startSec));
+                cmd.add("-i");
+                cmd.add(safIn);
+                cmd.add("-t");
+                cmd.add(String.format(Locale.US, "%.3f", pieceDur));
+                cmd.add("-map");
+                cmd.add("0:v:0");
+                if (meta.hasAudio) {
+                    cmd.add("-map");
+                    cmd.add("0:a:0");
+                }
+                cmd.add("-c:v");
+                cmd.add(vEnc);
+                cmd.add("-preset");
+                cmd.add("ultrafast");
+                cmd.add("-crf");
+                cmd.add("18");
+                cmd.add("-pix_fmt");
+                cmd.add("yuv420p");
+                if (meta.hasAudio) {
+                    cmd.add("-c:a");
+                    cmd.add("aac");
+                    cmd.add("-ar");
+                    cmd.add(String.valueOf(meta.audioSampleRate));
+                    cmd.add("-ac");
+                    cmd.add(String.valueOf(meta.audioChannels));
+                    cmd.add("-b:a");
+                    cmd.add("128k");
+                }
+                cmd.add("-f");
+                cmd.add("mpegts");
+                cmd.add("-y");
+                cmd.add(partFile.getAbsolutePath());
+            }
+
+            FFmpegSession session = FFmpegKit.executeWithArguments(cmd.toArray(new String[0]));
+            if (!ReturnCode.isSuccess(session.getReturnCode()) || !partFile.exists() || partFile.length() == 0) {
+                return false;
+            }
+            doneSec[0] += pieceDur;
         }
-        return flags;
+
+        emitProgress(90, "Qismlar birlashtirilmoqda…");
+        FFmpegKitConfig.enableStatisticsCallback(null);
+
+        File listFile = new File(cacheDir, "concat_list.txt");
+        try (BufferedWriter bw = new BufferedWriter(new FileWriter(listFile))) {
+            for (File pf : partFiles) {
+                String escaped = pf.getAbsolutePath().replace("'", "'\\''");
+                bw.write("file '" + escaped + "'");
+                bw.newLine();
+            }
+        }
+
+        List<String> mergeCmd = new ArrayList<>();
+        mergeCmd.add("-f");
+        mergeCmd.add("concat");
+        mergeCmd.add("-safe");
+        mergeCmd.add("0");
+        mergeCmd.add("-i");
+        mergeCmd.add(listFile.getAbsolutePath());
+        mergeCmd.add("-c");
+        mergeCmd.add("copy");
+        if (meta.hasAudio) {
+            mergeCmd.add("-bsf:a");
+            mergeCmd.add("aac_adtstoasc");
+        }
+        mergeCmd.add("-movflags");
+        mergeCmd.add("+faststart");
+        mergeCmd.add("-y");
+        mergeCmd.add(tempOut.getAbsolutePath());
+
+        FFmpegSession mergeSession = FFmpegKit.executeWithArguments(mergeCmd.toArray(new String[0]));
+        return ReturnCode.isSuccess(mergeSession.getReturnCode()) && tempOut.exists() && tempOut.length() > 0;
+    }
+
+    private void cleanupPartsOnly(File dir, File keepOut) {
+        File[] files = dir.listFiles();
+        if (files == null) return;
+        for (File f : files) {
+            if (keepOut != null && f.equals(keepOut)) continue;
+            f.delete();
+        }
+    }
+
+    private void cleanupDir(File dir) {
+        File[] files = dir.listFiles();
+        if (files == null) return;
+        for (File f : files) {
+            f.delete();
+        }
     }
 
     private String saveToDownloads(File sourceFile, String displayName) throws Exception {

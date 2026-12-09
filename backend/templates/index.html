@@ -219,7 +219,7 @@
             <li class="flex items-center gap-2"><span class="h-1.5 w-1.5 rounded-full bg-slate-600"></span>FFmpeg kesadi va ulaydi</li>
             <li class="flex items-center gap-2"><span class="h-1.5 w-1.5 rounded-full bg-slate-600"></span>Tayyor video saqlanadi</li>
           </ul>
-          <p class="mt-3 text-[11px] text-slate-600">Bu jarayon video uzunligiga qarab bir necha daqiqa davom etishi mumkin. Sahifani yopmang.</p>
+          <p class="mt-3 text-[11px] text-slate-600">Jarayon serverda davom etadi. Sahifani yopsangiz ham ish to'xtamaydi — qayta ochsangiz natija shu yerda ko'rinadi.</p>
         </div>
       </div>
     </section>
@@ -533,12 +533,53 @@
       }
 
       state.jobId = payload.job_id;
+      saveJob();
+      await pollJob();
+    }
+
+    const JOB_KEY = "avc_job";
+
+    function saveJob() {
+      if (!state.jobId) return;
+      try {
+        localStorage.setItem(JOB_KEY, JSON.stringify({ jobId: state.jobId, videoId: state.videoId }));
+      } catch (err) { /* e'tiborsiz */ }
+    }
+
+    function clearSavedJob() {
+      try { localStorage.removeItem(JOB_KEY); } catch (err) { /* e'tiborsiz */ }
+    }
+
+    async function resumeSavedJob() {
+      let saved = null;
+      try { saved = JSON.parse(localStorage.getItem(JOB_KEY) || "null"); } catch (err) { saved = null; }
+      if (!saved || !saved.jobId) return;
+
+      // Jarayon hali serverda bormi — avval jimgina tekshiramiz.
+      try {
+        const check = await fetch(`/api/jobs/${saved.jobId}`, { cache: "no-store" });
+        if (!check.ok) {
+          clearSavedJob();
+          state.jobId = null;
+          return;
+        }
+      } catch (err) {
+        return;
+      }
+
+      state.jobId = saved.jobId;
+      state.videoId = saved.videoId || null;
+      state.processing = true;
+      $("processBtn").disabled = true;
+      $("processBtnText").textContent = "Ishlanmoqda...";
+      showStatus("Oldingi jarayon tekshirilmoqda...", 5);
       await pollJob();
     }
 
     function finishJobUI() {
       state.processing = false;
       state.jobId = null;
+      clearSavedJob();
       $("processBtn").disabled = !state.videoId;
       $("processBtnText").textContent = "Qayta kesish";
       hideStatus();
@@ -548,6 +589,9 @@
       finishJobUI();
       showError(message);
     }
+
+    // Sahifa qayta ochilganda tugallangan yoki davom etayotgan jarayonni tiklaymiz.
+    window.addEventListener("load", () => { resumeSavedJob(); });
 
     async function pollJob() {
       let attempts = 0;
@@ -598,7 +642,7 @@
       $("resultVideo").src = result.output_url + cacheBuster;
       $("resultVideo").load();
 
-      $("downloadBtn").href = result.output_url + cacheBuster;
+      $("downloadBtn").href = (result.download_url || result.output_url) + cacheBuster;
       $("downloadBtn").setAttribute("download", result.download_name || "video_cut.mp4");
 
       $("statSource").textContent = formatTime(result.source_duration);

@@ -24,7 +24,7 @@ load_dotenv()
 
 from fastapi import FastAPI, File, HTTPException, Request, UploadFile  # noqa: E402
 from fastapi.middleware.cors import CORSMiddleware  # noqa: E402
-from fastapi.responses import HTMLResponse  # noqa: E402
+from fastapi.responses import FileResponse, HTMLResponse  # noqa: E402
 from fastapi.staticfiles import StaticFiles  # noqa: E402
 from fastapi.templating import Jinja2Templates  # noqa: E402
 from pydantic import BaseModel, Field  # noqa: E402
@@ -42,10 +42,12 @@ from video_processor import (  # noqa: E402
 BASE_DIR = Path(__file__).resolve().parent
 UPLOAD_DIR = BASE_DIR / "uploads"
 OUTPUT_DIR = BASE_DIR / "outputs"
+JOBS_DIR = BASE_DIR / "jobs"
 TEMPLATES_DIR = BASE_DIR / "templates"
 
 UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
 OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
+JOBS_DIR.mkdir(parents=True, exist_ok=True)
 
 # 0 (yoki bo'sh) = yuklash hajmiga cheklov yo'q. >0 bo'lsa, shu MB chegarasi qo'llanadi.
 MAX_UPLOAD_MB = int(float(os.getenv("MAX_UPLOAD_MB", "0") or "0"))
@@ -103,18 +105,49 @@ def _new_job(job_id: str, video_id: str) -> None:
         }
 
 
+def _job_file(job_id: str) -> Path:
+    return JOBS_DIR / f"{job_id}.json"
+
+
+def _persist_job(job: Dict[str, Any]) -> None:
+    """Tugagan/tugallangan jarayon natijasini diskda saqlaydi.
+
+    Shu tariqa server qayta ishga tushsa ham tayyor natijani olish mumkin.
+    """
+    if job.get("status") not in ("done", "error"):
+        return
+    try:
+        _job_file(str(job["job_id"])).write_text(
+            json.dumps(job, ensure_ascii=False), encoding="utf-8"
+        )
+    except OSError:
+        pass
+
+
 def _update_job(job_id: str, **fields: Any) -> None:
     with _jobs_lock:
         job = _jobs.get(job_id)
         if job is not None:
             job.update(fields)
             job["updated_at"] = time.time()
+            _persist_job(job)
 
 
 def _job_snapshot(job_id: str) -> Optional[Dict[str, Any]]:
     with _jobs_lock:
         job = _jobs.get(job_id)
-        return dict(job) if job is not None else None
+        if job is not None:
+            return dict(job)
+    # Server qayta ishga tushgan bo'lsa, natija diskdan o'qiladi.
+    saved = _job_file(job_id)
+    if saved.exists():
+        try:
+            data = json.loads(saved.read_text(encoding="utf-8"))
+            if isinstance(data, dict):
+                return data
+        except (OSError, json.JSONDecodeError):
+            return None
+    return None
 
 
 def _prune_jobs() -> None:
@@ -162,6 +195,25 @@ def cleanup_temp_files(force: bool = False) -> int:
                     removed += 1
                 except OSError:
                     continue
+
+    # Tugagan jarayon yozuvlari ham muddat bo'yicha o'chiriladi.
+    try:
+        job_entries = list(JOBS_DIR.iterdir())
+    except OSError:
+        job_entries = []
+    for path in job_entries:
+        if not path.is_file():
+            continue
+        try:
+            age = now - path.stat().st_mtime
+        except OSError:
+            continue
+        if force or age > TEMP_TTL_SECONDS:
+            try:
+                path.unlink()
+                removed += 1
+            except OSError:
+                continue
     return removed
 
 
@@ -476,13 +528,13 @@ async def _run_job(job_id: str, video_id: str, prompt: str, meta: Dict[str, Any]
         def on_progress(percent: float) -> None:
             _update_job(
                 job_id,
-                stage="FFmpeg videoni kesmoqda va qismlarni ulamoqda...",
+                stage="FFmpeg videoni tez rejimda kesmoqda (sifat saqlanadi)...",
                 progress=min(97, 30 + int(percent * 0.62)),
             )
 
         _update_job(
             job_id,
-            stage="FFmpeg videoni kesmoqda va qismlarni ulamoqda...",
+            stage="FFmpeg videoni tez rejimda kesmoqda (sifat saqlanadi)...",
             progress=32,
         )
         await asyncio.to_thread(
@@ -492,6 +544,9 @@ async def _run_job(job_id: str, video_id: str, prompt: str, meta: Dict[str, Any]
             keep_ranges,
             has_audio,
             on_progress,
+            True,
+            str(meta.get("video_codec") or ""),
+            str(meta.get("audio_codec") or ""),
         )
 
         _update_job(job_id, stage="Yakunlanmoqda...", progress=99)
@@ -501,7 +556,9 @@ async def _run_job(job_id: str, video_id: str, prompt: str, meta: Dict[str, Any]
         stem = _safe_stem(meta.get("original_name", ""), fallback="video")
         result = {
             "output_url": f"/files/outputs/{output_path.name}",
+            "download_url": f"/api/download/{video_id}",
             "download_name": f"{stem}_cut.mp4",
+            "source_size_bytes": int(meta.get("size_bytes") or 0),
             "size_bytes": output_path.stat().st_size,
             "source_duration": round(duration, 3),
             "output_duration": round(kept_seconds, 3),
@@ -553,6 +610,31 @@ async def _run_job(job_id: str, video_id: str, prompt: str, meta: Dict[str, Any]
             await asyncio.to_thread(cleanup_temp_files)
         except Exception:  # noqa: BLE001
             pass
+
+
+@app.get("/api/download/{video_id}")
+async def download_output(video_id: str):
+    """Tayyor videoni "yuklab olish" sifatida qaytaradi (to'g'ri fayl nomi bilan)."""
+    if not VIDEO_ID_RE.fullmatch(video_id):
+        raise HTTPException(status_code=400, detail="Video identifikatori noto'g'ri.")
+    output_path = OUTPUT_DIR / f"{video_id}_cut.mp4"
+    if not output_path.exists() or output_path.stat().st_size == 0:
+        raise HTTPException(
+            status_code=404,
+            detail="Tayyor video topilmadi (muddati o'tgan bo'lishi mumkin). Qayta kesing.",
+        )
+    download_name = f"{video_id}_cut.mp4"
+    try:
+        meta = json.loads(_meta_path(video_id).read_text(encoding="utf-8"))
+        stem = _safe_stem(meta.get("original_name", ""), fallback="video")
+        download_name = f"{stem}_cut.mp4"
+    except (OSError, json.JSONDecodeError):
+        pass
+    return FileResponse(
+        output_path,
+        media_type="video/mp4",
+        filename=download_name,
+    )
 
 
 @app.get("/api/jobs/{job_id}")

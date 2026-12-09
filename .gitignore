@@ -8,6 +8,7 @@ venv/
 # Backend runtime
 backend/uploads/
 backend/outputs/
+backend/jobs/
 *.log
 
 # Node / Capacitor

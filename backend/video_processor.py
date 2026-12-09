@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import subprocess
+import tempfile
 import threading
 import time
 from dataclasses import dataclass
@@ -14,6 +16,11 @@ from typing import Callable, List, Optional, Sequence, Tuple
 FFMPEG_BIN = os.getenv("FFMPEG_BIN", "ffmpeg")
 FFPROBE_BIN = os.getenv("FFPROBE_BIN", "ffprobe")
 FFMPEG_TIMEOUT = int(float(os.getenv("FFMPEG_TIMEOUT", "3600")))
+
+# Tez rejim (stream copy) uchun MP4 konteyneriga xavfsiz kodlar.
+# Ro'yxatda yo'q kod ham sinaladi; xato bo'lsa, avtomatik qayta kodlashga o'tiladi.
+COPY_SAFE_VIDEO_CODECS = {"h264", "hevc", "av1", "mpeg4", "vp9", "mpeg2video"}
+COPY_SAFE_AUDIO_CODECS = {"aac", "mp3", "ac3", "eac3", "opus", "alac", "pcm_s16le", "pcm_s24le"}
 
 # Bundan qisqa bo'laklarni videoga qo'shish mantiqsiz (kadr bo'lmay qolishi mumkin).
 MIN_SEGMENT_SECONDS = 0.03
@@ -265,14 +272,146 @@ def _drain(stream, sink: List[str]) -> None:
             pass
 
 
+def _run_ffmpeg(cmd: List[str], timeout: int) -> None:
+    """Qisqa FFmpeg buyrug'ini ishga tushiradi va xatosini tushunarli qiladi."""
+    try:
+        result = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+    except FileNotFoundError as exc:
+        raise FFmpegError(
+            "ffmpeg topilmadi. FFmpeg o'rnatilganini tekshiring (README.md ga qarang)."
+        ) from exc
+    except subprocess.TimeoutExpired as exc:
+        raise FFmpegError(f"FFmpeg belgilangan vaqt ichida ({timeout} s) tugamadi.") from exc
+    if result.returncode != 0:
+        detail = _stderr_tail(result.stderr or "")
+        raise FFmpegError(
+            "FFmpeg xato berdi. " + detail if detail else "FFmpeg xato berdi."
+        )
+
+
+def _copy_mode_possible(has_audio: bool, video_codec: str, audio_codec: str) -> bool:
+    """Stream copy (qayta kodlashsiz) MP4 uchun xavfsizmi — taxminiy tekshiruv."""
+    if video_codec and video_codec not in COPY_SAFE_VIDEO_CODECS:
+        return False
+    if has_audio and audio_codec and audio_codec not in COPY_SAFE_AUDIO_CODECS:
+        return False
+    return True
+
+
+def _cut_and_concat_copy(
+    input_path: Path,
+    output_path: Path,
+    segments: Sequence[Tuple[float, float]],
+    has_audio: bool,
+    on_progress: Optional[ProgressCallback],
+) -> Path:
+    """Tez rejim: bo'laklarni kalit kadrlardan kesib, qayta kodlashsiz ulaydi.
+
+    Video va ovoz oqimi bit-ma-bit saqlanadi, hajm esa faqat kamayadi.
+    """
+    tmp_dir = Path(tempfile.mkdtemp(prefix="cut_", dir=str(output_path.parent)))
+    try:
+        segment_paths: List[Path] = []
+        count = len(segments)
+        for index, (start, end) in enumerate(segments):
+            segment_path = tmp_dir / f"seg_{index:05d}.mp4"
+            cmd = [
+                FFMPEG_BIN,
+                "-hide_banner",
+                "-loglevel",
+                "error",
+                "-nostdin",
+                "-y",
+                "-ss",
+                f"{start:.3f}",
+                "-t",
+                f"{end - start:.3f}",
+                "-i",
+                str(input_path),
+                "-map",
+                "0:v:0",
+            ]
+            if has_audio:
+                cmd += ["-map", "0:a:0?"]
+            else:
+                cmd += ["-an"]
+            cmd += [
+                "-c",
+                "copy",
+                "-avoid_negative_ts",
+                "make_zero",
+                "-dn",
+                "-sn",
+                "-f",
+                "mp4",
+                str(segment_path),
+            ]
+            _run_ffmpeg(cmd, max(300, int((end - start) * 20)))
+            if not segment_path.exists() or segment_path.stat().st_size == 0:
+                raise FFmpegError("Tez rejimda bo'lak yaratilmadi.")
+            segment_paths.append(segment_path)
+            if on_progress:
+                on_progress(min(95.0, (index + 1) / count * 90.0))
+
+        if len(segment_paths) == 1:
+            shutil.move(str(segment_paths[0]), str(output_path))
+        else:
+            list_file = tmp_dir / "concat.txt"
+            list_file.write_text(
+                "".join(f"file '{path.as_posix()}'\n" for path in segment_paths),
+                encoding="utf-8",
+            )
+            cmd = [
+                FFMPEG_BIN,
+                "-hide_banner",
+                "-loglevel",
+                "error",
+                "-nostdin",
+                "-y",
+                "-f",
+                "concat",
+                "-safe",
+                "0",
+                "-i",
+                str(list_file),
+                "-c",
+                "copy",
+                "-fflags",
+                "+genpts",
+                "-avoid_negative_ts",
+                "make_zero",
+                "-movflags",
+                "+faststart",
+                "-f",
+                "mp4",
+                str(output_path),
+            ]
+            _run_ffmpeg(cmd, FFMPEG_TIMEOUT)
+
+        if not output_path.exists() or output_path.stat().st_size == 0:
+            raise FFmpegError("Tez rejimda chiqish fayli yaratilmadi.")
+        if on_progress:
+            on_progress(100.0)
+        return output_path
+    finally:
+        shutil.rmtree(tmp_dir, ignore_errors=True)
+
+
 def cut_video(
     input_path: str | Path,
     output_path: str | Path,
     keep_ranges: Sequence[Tuple[float, float]],
     has_audio: bool,
     on_progress: Optional[ProgressCallback] = None,
+    prefer_copy: bool = True,
+    video_codec: str = "",
+    audio_codec: str = "",
 ) -> Path:
-    """Saqlanadigan bo'laklarni trim/atrim + concat filtrlari orqali bitta videoga ulaydi."""
+    """Saqlanadigan bo'laklarni bitta videoga ulaydi.
+
+    Avval tez va sifatni aynan saqlaydigan stream copy rejimi sinaladi.
+    U ishlamasa (masalan, MP4'ga sig'maydigan kod), qayta kodlashga o'tiladi.
+    """
     input_path = Path(input_path)
     output_path = Path(output_path)
     segments = [(float(s), float(e)) for s, e in keep_ranges if float(e) - float(s) > 0]
@@ -289,6 +428,37 @@ def cut_video(
         except OSError as exc:
             raise FFmpegError("Eski chiqish faylini o'chirib bo'lmadi.") from exc
 
+    if prefer_copy and _copy_mode_possible(has_audio, video_codec, audio_codec):
+        try:
+            result = _cut_and_concat_copy(
+                input_path, output_path, segments, has_audio, on_progress
+            )
+            # Kamdan-kam holat: kalit kadrlar juda siyrak bo'lsa, hech narsa
+            # qisqarmaydi va fayl originaldan katta bo'lib qoladi. Unda aniq
+            # qayta kodlashga o'tamiz (hajm va natija to'g'ri bo'lishi uchun).
+            if result.stat().st_size < input_path.stat().st_size:
+                return result
+            _safe_unlink(output_path)
+            if on_progress:
+                on_progress(0.0)
+        except FFmpegError:
+            _safe_unlink(output_path)
+            if on_progress:
+                on_progress(0.0)
+
+    return _cut_video_reencode(
+        input_path, output_path, segments, has_audio, on_progress
+    )
+
+
+def _cut_video_reencode(
+    input_path: Path,
+    output_path: Path,
+    segments: Sequence[Tuple[float, float]],
+    has_audio: bool,
+    on_progress: Optional[ProgressCallback] = None,
+) -> Path:
+    """Zaxira rejim: trim/atrim + concat filtrlari bilan qayta kodlaydi."""
     filters: List[str] = []
     for index, (start, end) in enumerate(segments):
         filters.append(

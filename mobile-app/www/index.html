@@ -609,6 +609,10 @@
         }
 
         state.jobId = payload.job_id;
+        // Jarayon serverda davom etadi. Ilova yopilsa ham natijani topish uchun saqlaymiz.
+        try {
+          localStorage.setItem("avc_job", JSON.stringify({ jobId: state.jobId, videoId: state.videoId, base: state.base }));
+        } catch (e) { /* e'tiborsiz */ }
         await pollJob();
       } catch (err) {
         failJob(err && err.message ? err.message : "Kutilmagan xatolik.");
@@ -649,6 +653,39 @@
       }
     }
 
+    function clearSavedJob() {
+      try { localStorage.removeItem("avc_job"); } catch (e) { /* e'tiborsiz */ }
+    }
+
+    async function resumeSavedJob() {
+      let saved = null;
+      try { saved = JSON.parse(localStorage.getItem("avc_job") || "null"); } catch (e) { saved = null; }
+      if (!saved || !saved.jobId) return;
+      if (!state.base) return;
+
+      // Jarayon hali serverda bormi — avval jimgina tekshiramiz.
+      try {
+        const check = await fetch(`${state.base}/api/jobs/${saved.jobId}`, { cache: "no-store" });
+        if (!check.ok) {
+          clearSavedJob();
+          return;
+        }
+      } catch (err) {
+        return;
+      }
+
+      state.jobId = saved.jobId;
+      state.videoId = saved.videoId || null;
+      setBusy(true);
+      showStatus("Oldingi jarayon tekshirilmoqda…", 5);
+      try {
+        await pollJob();
+      } catch (err) {
+        clearSavedJob();
+        failJob((err && err.message) || "Oldingi jarayonni tiklab bo'lmadi.");
+      }
+    }
+
     function resetResult() {
       state.result = null;
       $("resultCard").classList.add("hidden");
@@ -661,6 +698,7 @@
       state.result = result;
       state.jobId = null;
       state.busy = false;
+      clearSavedJob();
       hideStatus();
       setBusy(false);
 
@@ -692,6 +730,7 @@
     function failJob(message) {
       state.jobId = null;
       state.busy = false;
+      clearSavedJob();
       hideStatus();
       setBusy(false);
       showError(message);
@@ -701,7 +740,7 @@
     async function downloadResult() {
       if (!state.result) return;
 
-      const absolute = state.base + state.result.output_url;
+      const absolute = state.base + (state.result.download_url || state.result.output_url);
       const filename = state.result.download_name || "AI-Video-Cutter.mp4";
       const buttonText = $("downloadBtnText");
 
@@ -851,8 +890,10 @@
 
     window.addEventListener("load", () => {
       loadServer();
-      if (state.base) checkHealth(true);
       $("serverUrl").value = state.base;
+      if (state.base) {
+        checkHealth(true).then(() => resumeSavedJob());
+      }
     });
   </script>
 </body>

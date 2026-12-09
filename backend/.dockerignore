@@ -5,6 +5,7 @@ __pycache__
 .env
 uploads
 outputs
+jobs
 *.log
 .git
 .gitignore

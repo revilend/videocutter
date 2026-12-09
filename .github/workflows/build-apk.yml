@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   build-apk:
@@ -39,31 +39,19 @@ jobs:
         working-directory: mobile-app
         run: npx cap sync android
 
-      # ubuntu-latest runner'ida Android SDK va sdkmanager tayyor keladi.
-      # android-actions/setup-android@v3 hozirgi image'da mavjud bo'lmagan "tools"
-      # paketini o'rnatishga urinib yiqiladi, shuning uchun SDK'ni o'zimiz sozlaymiz.
       - name: Configure Android SDK
         shell: bash
         run: |
           set -euo pipefail
           SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
-          echo "SDK_ROOT=$SDK_ROOT"
-
           if command -v sdkmanager >/dev/null 2>&1; then
             SDKM="sdkmanager"
           else
             SDKM="$(find "$SDK_ROOT/cmdline-tools" -type f -name sdkmanager 2>/dev/null | head -n 1)"
           fi
-          echo "sdkmanager=$SDKM"
-
-          # Gradle SDK'ni shu fayldan ham topadi (runner'dagi ANDROID_HOME'ga tayanmasdan).
           echo "sdk.dir=$SDK_ROOT" > mobile-app/android/local.properties
-
-          # Litsenziyalar va kerakli komponentlar (allaqachon bor bo'lsa, shunchaki o'tadi).
           yes | "$SDKM" --licenses > /dev/null 2>&1 || true
           "$SDKM" --install "platform-tools" "platforms;android-34" "build-tools;34.0.0" || true
-
-          ls "$SDK_ROOT/platforms" || true
           test -d "$SDK_ROOT/platforms/android-34"
 
       - name: Build debug APK
@@ -78,6 +66,20 @@ jobs:
           cp mobile-app/android/app/build/outputs/apk/debug/app-debug.apk dist/AI-Video-Cutter.apk
           ls -lh dist
 
+      - name: Publish GitHub Release (Direct APK)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="v1.0.${{ github.run_number }}"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" dist/AI-Video-Cutter.apk --clobber
+          else
+            gh release create "$TAG" dist/AI-Video-Cutter.apk \
+              --title "AI Video Cutter $TAG" \
+              --notes "To'g'ridan-to'g'ri APK (zip siz)." \
+              --latest
+          fi
+
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
@@ -85,3 +87,4 @@ jobs:
           path: dist/AI-Video-Cutter.apk
           if-no-files-found: error
           retention-days: 30
+          

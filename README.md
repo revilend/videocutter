@@ -99,7 +99,28 @@ Tekshirish: `https://<manzil>/api/health` → `{"status":"ok","groq_configured":
 >
 > Yuklash cheklovini qaytarish kerak bo'lsa: `MAX_UPLOAD_MB=500` (MB da) qo'ying.
 
-### 1.4 API
+### 1.4 GitHub Pages (statik sayt)
+
+`docs/index.html` — brauzer UI'nining statik nusxasi. GitHub Pages uni shu manzilda ochadi:
+
+```
+https://revilend.github.io/videocutter/
+```
+
+Pages faqat fayl beradi, Python va FFmpeg ishlamaydi. Shuning uchun video kesish uchun saytga
+backend manzilini bering:
+
+- sahifadagi **Server manzili** maydoniga Render/Railway havolasini yozib **Ulash** ni bosing
+  (manzil brauzerda saqlanadi), yoki
+- havolaga qo'shib oching: `https://revilend.github.io/videocutter/?api=https://<backend>`.
+
+Deploy `.github/workflows/pages.yml` orqali `main`ga push qilganda avtomatik ishlaydi.
+Agar workflow Pages sozlamasini yoqa olmasa: repo **Settings → Pages → Source: GitHub Actions**.
+
+> `DEFAULT_API_BASE` ni `docs/index.html` boshidagi skriptda to'ldirsangiz, manzilni har safar
+> yozish shart bo'lmaydi.
+
+### 1.5 API
 
 | Metod | Manzil | Tavsif |
 |---|---|---|

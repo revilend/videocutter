@@ -144,7 +144,7 @@
           <div class="h-2 w-full overflow-hidden rounded-full bg-slate-800">
             <div id="uploadBar" class="bar-stripes h-full w-0 rounded-full bg-gradient-to-r from-indigo-500 to-sky-400 transition-all duration-200" style="width:0%"></div>
           </div>
-          <p class="mt-2 text-[11px] text-slate-500">Video yuklanmoqda va tahlil qilinmoqda...</p>
+          <p id="uploadHint" class="mt-2 text-[11px] text-slate-500">Video yuklanmoqda va tahlil qilinmoqda...</p>
         </div>
 
         <div id="previewWrap" class="mt-4 hidden fade-in">
@@ -403,6 +403,74 @@
       uploadFile(file);
     }
 
+    const UPLOAD_CHUNK_FALLBACK = 8 * 1024 * 1024;
+
+    function setUploadHint(text) {
+      const el = $("uploadHint");
+      if (el) el.textContent = text;
+    }
+
+    // Faylni 8 MB bo'laklarga bo'lib yuboramiz: sekin internetda uzilish
+    // bo'lsa butun video qaytadan ketmaydi, faqat o'sha bo'lak qayta yuboriladi.
+    async function uploadInChunks(file) {
+      const startedAt = Date.now();
+      const initResponse = await fetch(apiUrl("/api/upload/init"), {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ filename: file.name, size: file.size }),
+      });
+      let init = {};
+      try { init = await initResponse.json(); } catch (err) { init = {}; }
+      if (!initResponse.ok || !init.upload_id) {
+        throw new Error((init && init.detail) || `Yuklashni boshlab bo'lmadi (HTTP ${initResponse.status}).`);
+      }
+
+      const chunkSize = Number(init.chunk_size) || UPLOAD_CHUNK_FALLBACK;
+      const total = file.size;
+      const count = Math.ceil(total / chunkSize);
+
+      for (let index = 0; index < count; index += 1) {
+        const start = index * chunkSize;
+        const end = Math.min(total, start + chunkSize);
+        let attempt = 0;
+
+        for (;;) {
+          attempt += 1;
+          try {
+            const response = await fetch(apiUrl(`/api/upload/chunk/${init.upload_id}/${index}`), {
+              method: "PUT",
+              body: file.slice(start, end),
+            });
+            if (!response.ok) {
+              let payload = {};
+              try { payload = await response.json(); } catch (err) { payload = {}; }
+              throw new Error((payload && payload.detail) || `Bo'lak yuborilmadi (HTTP ${response.status}).`);
+            }
+            break;
+          } catch (err) {
+            if (attempt >= 3) throw err;
+            setUploadHint(`Aloqa uzildi. Qayta urinish ${attempt}/2...`);
+            await new Promise((resolve) => setTimeout(resolve, 900 * attempt));
+          }
+        }
+
+        const sentPercent = (end / total) * 100;
+        const seconds = Math.max(1, (Date.now() - startedAt) / 1000);
+        const speed = end / seconds;
+        const left = (total - end) / Math.max(speed, 1);
+        setUploadProgress(sentPercent);
+        setUploadHint(`${Math.round(sentPercent)}% · ${formatBytes(speed)}/s · ~${formatDurationShort(left)} qoldi`);
+      }
+
+      const completeResponse = await fetch(apiUrl(`/api/upload/complete/${init.upload_id}`), { method: "POST" });
+      let payload = {};
+      try { payload = await completeResponse.json(); } catch (err) { payload = {}; }
+      if (!completeResponse.ok) {
+        throw new Error((payload && payload.detail) || `Yuklashni yakunlab bo'lmadi (HTTP ${completeResponse.status}).`);
+      }
+      return payload;
+    }
+
     function uploadFile(file) {
       clearError();
       resetResult();
@@ -425,42 +493,22 @@
       $("uploadProgressWrap").classList.remove("hidden");
       $("uploadFileName").textContent = file.name;
       setUploadProgress(0);
+      setUploadHint("Yuklash boshlandi...");
 
-      const data = new FormData();
-      data.append("file", file);
-
-      const xhr = new XMLHttpRequest();
-      xhr.open("POST", "/api/upload", true);
-
-      xhr.upload.onprogress = (event) => {
-        if (event.lengthComputable) setUploadProgress((event.loaded / event.total) * 92);
-      };
-
-      xhr.onload = () => {
-        state.uploading = false;
-        let payload = {};
-        try { payload = JSON.parse(xhr.responseText || "{}"); } catch (err) { payload = {}; }
-
-        if (xhr.status >= 200 && xhr.status < 300) {
+      uploadInChunks(file)
+        .then((payload) => {
+          state.uploading = false;
           setUploadProgress(100);
-          setTimeout(() => $("uploadProgressWrap").classList.add("hidden"), 400);
+          setUploadHint("Yuklash tugadi.");
+          setTimeout(() => $("uploadProgressWrap").classList.add("hidden"), 600);
           onUploaded(payload);
-        } else {
+        })
+        .catch((err) => {
+          state.uploading = false;
           setUploadProgress(0);
           $("uploadProgressWrap").classList.add("hidden");
-          const detail = payload && payload.detail ? payload.detail : `Yuklashda xatolik (HTTP ${xhr.status}).`;
-          showError(detail);
-        }
-      };
-
-      xhr.onerror = () => {
-        state.uploading = false;
-        setUploadProgress(0);
-        $("uploadProgressWrap").classList.add("hidden");
-        showError("Serverga ulanib bo'lmadi. Internet aloqasini tekshiring va qayta urinib ko'ring.");
-      };
-
-      xhr.send(data);
+          showError((err && err.message) || "Yuklashda xatolik. Qayta urinib ko'ring.");
+        });
     }
 
     function onUploaded(payload) {
@@ -528,6 +576,14 @@
       try { payload = await response.json(); } catch (err) { payload = {}; }
 
       if (!response.ok) {
+        // Serverda bu video uchun jarayon allaqachon ketayotgan bo'lishi mumkin.
+        const existing = await findJobForVideo(state.videoId);
+        if (existing && existing.job_id) {
+          state.jobId = existing.job_id;
+          saveJob();
+          await pollJob();
+          return;
+        }
         failJob((payload && payload.detail) || `So'rov bajarilmadi (HTTP ${response.status}).`);
         return;
       }
@@ -535,6 +591,16 @@
       state.jobId = payload.job_id;
       saveJob();
       await pollJob();
+    }
+
+    async function findJobForVideo(videoId) {
+      try {
+        const response = await fetch(apiUrl(`/api/jobs/by-video/${videoId}`), { cache: "no-store" });
+        if (!response.ok) return null;
+        return await response.json();
+      } catch (err) {
+        return null;
+      }
     }
 
     const JOB_KEY = "avc_job";

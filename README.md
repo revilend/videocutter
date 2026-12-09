@@ -126,9 +126,22 @@ Agar workflow Pages sozlamasini yoqa olmasa: repo **Settings → Pages → Sourc
 |---|---|---|
 | `GET` | `/` | Brauzer UI (ixtiyoriy) |
 | `GET` | `/api/health` | `{status, groq_configured, max_upload_mb}` |
-| `POST` | `/api/upload` | `multipart/form-data` maydon: `file` → `{video_id, duration, has_audio, video_url, …}` |
-| `POST` | `/api/process` | `{"video_id":"…","prompt":"03:20 dan 04:30 gacha kes"}` → `{job_id}` |
+| `POST` | `/api/upload` | `multipart/form-data` maydon: `file` → `{video_id, duration, has_audio, video_url, …}` (eski, bir so'rovli usul) |
+| `POST` | `/api/upload/init` | `{"filename":"a.mp4","size":12345}` → `{upload_id, chunk_size}` |
+| `PUT` | `/api/upload/chunk/{upload_id}/{index}` | Bo'lak baytlari (body) → `{index, bytes}` |
+| `POST` | `/api/upload/complete/{upload_id}` | Bo'laklarni ulaydi va `upload` javobini qaytaradi |
+| `POST` | `/api/process` | `{"video_id":"…","prompt":"03:20 dan 04:30 gacha kes"}` → `{job_id}` (jarayon ketayotgan bo'lsa o'sha `job_id` qaytadi) |
 | `GET` | `/api/jobs/{job_id}` | `status`: `running` / `done` / `error`, `stage`, `progress`, `result` |
+| `GET` | `/api/jobs/by-video/{video_id}` | Shu video uchun eng so'nggi jarayon (sahifa qayta ochilganda kerak) |
+| `GET` | `/api/download/{video_id}` | Tayyor videoni `Content-Disposition: attachment` bilan beradi |
+| `GET` | `/files/uploads/…`, `/files/outputs/…` | Yuklangan va tayyor fayllar (ko'rish uchun) |
+
+> **Katta videolar.** UI faylni 8 MB bo'laklarga bo'lib yuboradi: sekin internetda aloqa
+> uzilsa, butun video qaytadan ketmaydi. Kesish stream copy bilan bajariladi, shuning uchun
+> serverdagi ish original video uzunligiga emas, fayl hajmiga bog'liq (1 GB ≈ 1 daqiqa).
+> Umumiy vaqt esa yuklash tezligiga bog'liq: 1 GB faylni 1 MB/s tezlikda yuklash ≈ 17 daqiqa.
+> Render bepul tarifida 0.1 CPU / 512 MB RAM va vaqtinchalik disk bor — juda katta fayllar
+> uchun pullik tarif tanlang.
 | `GET` | `/files/uploads/…` | Yuklangan video (preview) |
 | `GET` | `/files/outputs/…` | Tayyor kesilgan video |
 

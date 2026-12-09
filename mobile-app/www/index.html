@@ -197,7 +197,7 @@
           </div>
         </div>
       </div>
-      <p class="mt-3 text-[10px] leading-relaxed text-slate-600">AI tahlil qiladi, FFmpeg kesadi va ulaydi. Video uzunligiga qarab bir necha daqiqa davom etishi mumkin — ilovani yopmang.</p>
+      <p class="mt-3 text-[10px] leading-relaxed text-slate-600">AI tahlil qiladi, FFmpeg kesadi va ulaydi. Jarayon serverda davom etadi: ilova yopilsa ham ish to'xtamaydi, qayta ochganingizda natija shu yerda ko'rinadi.</p>
     </section>
 
     <!-- Error -->
@@ -469,55 +469,78 @@
       $("uploadPercent").textContent = `${Math.round(value)}%`;
     }
 
-    function uploadFile() {
-      return new Promise((resolve, reject) => {
-        const form = new FormData();
-        form.append("file", state.file, state.file.name);
+    // Faylni 8 MB bo'laklarga bo'lib yuboramiz. Sekin internetda uzilish bo'lsa
+    // butun video qaytadan ketmaydi — faqat o'sha bo'lak qayta yuboriladi.
+    async function uploadFile() {
+      const file = state.file;
+      const startedAt = Date.now();
+      $("uploadWrap").classList.remove("hidden");
+      setUploadProgress(0);
+      showStatus("Yuklash boshlandi…", 2);
 
-        $("uploadWrap").classList.remove("hidden");
-        setUploadProgress(0);
-
-        const xhr = new XMLHttpRequest();
-        xhr.open("POST", `${state.base}/api/upload`, true);
-        // Katta fayl sekin internetda uzoq ketadi; 10 daqiqa yetarli.
-        xhr.timeout = 600000;
-
-        xhr.upload.onprogress = (event) => {
-          if (event.lengthComputable) setUploadProgress((event.loaded / event.total) * 90);
-        };
-
-        xhr.onload = () => {
-          let payload = {};
-          try { payload = JSON.parse(xhr.responseText || "{}"); } catch (err) { payload = {}; }
-          $("uploadWrap").classList.add("hidden");
-          if (xhr.status >= 200 && xhr.status < 300) {
-            resolve(payload);
-          } else {
-            reject(new Error((payload && payload.detail) || `Yuklashda xatolik (HTTP ${xhr.status}).`));
-          }
-        };
-
-        xhr.onerror = () => {
-          $("uploadWrap").classList.add("hidden");
-          reject(new Error(
-            `Yuklashda tarmoq uzildi: ${state.base}/api/upload\n` +
-            "Sabab odatda: manzil xato, Render servisi uxlab yotgan (30–60 s kutib qayta urinib ko'ring) " +
-            "yoki internet uzilgan."
-          ));
-        };
-
-        xhr.ontimeout = () => {
-          $("uploadWrap").classList.add("hidden");
-          reject(new Error("Yuklash vaqti tugadi (10 daqiqa). Internet sekin yoki video juda katta."));
-        };
-
-        xhr.onabort = () => {
-          $("uploadWrap").classList.add("hidden");
-          reject(new Error("Yuklash bekor qilindi."));
-        };
-
-        xhr.send(form);
+      const initResponse = await fetch(`${state.base}/api/upload/init`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ filename: file.name, size: file.size }),
       });
+      let init = {};
+      try { init = await initResponse.json(); } catch (e) { init = {}; }
+      if (!initResponse.ok || !init.upload_id) {
+        $("uploadWrap").classList.add("hidden");
+        throw new Error((init && init.detail) || `Yuklashni boshlab bo'lmadi (HTTP ${initResponse.status}).`);
+      }
+
+      const chunkSize = Number(init.chunk_size) || 8 * 1024 * 1024;
+      const total = file.size;
+      const count = Math.ceil(total / chunkSize);
+
+      for (let index = 0; index < count; index += 1) {
+        const start = index * chunkSize;
+        const end = Math.min(total, start + chunkSize);
+        let attempt = 0;
+
+        for (;;) {
+          attempt += 1;
+          try {
+            const response = await fetch(`${state.base}/api/upload/chunk/${init.upload_id}/${index}`, {
+              method: "PUT",
+              body: file.slice(start, end),
+            });
+            if (!response.ok) {
+              let payload = {};
+              try { payload = await response.json(); } catch (e) { payload = {}; }
+              throw new Error((payload && payload.detail) || `Bo'lak yuborilmadi (HTTP ${response.status}).`);
+            }
+            break;
+          } catch (err) {
+            if (attempt >= 3) {
+              $("uploadWrap").classList.add("hidden");
+              throw err;
+            }
+            await sleep(900 * attempt);
+          }
+        }
+
+        const percent = (end / total) * 100;
+        const seconds = Math.max(1, (Date.now() - startedAt) / 1000);
+        const speed = end / seconds;
+        const left = (total - end) / Math.max(speed, 1);
+        setUploadProgress(percent);
+        showStatus(
+          `Video yuklanmoqda: ${Math.round(percent)}% · ${formatBytes(speed)}/s · ~${formatShort(left)} qoldi`,
+          2 + percent * 0.38
+        );
+      }
+
+      const completeResponse = await fetch(`${state.base}/api/upload/complete/${init.upload_id}`, { method: "POST" });
+      let payload = {};
+      try { payload = await completeResponse.json(); } catch (e) { payload = {}; }
+      $("uploadWrap").classList.add("hidden");
+      if (!completeResponse.ok) {
+        throw new Error((payload && payload.detail) || `Yuklashni yakunlab bo'lmadi (HTTP ${completeResponse.status}).`);
+      }
+      setUploadProgress(100);
+      return payload;
     }
 
     // ---------------- Holat paneli ----------------
@@ -584,7 +607,6 @@
           );
         }
 
-        showStatus("Video yuklanmoqda…", 5);
         const uploaded = await uploadFile();
         state.videoId = uploaded.video_id;
         state.duration = Number(uploaded.duration) || 0;
@@ -605,6 +627,16 @@
         try { payload = await response.json(); } catch (err) { payload = {}; }
 
         if (!response.ok) {
+          // Serverda bu video uchun jarayon allaqachon ketayotgan bo'lishi mumkin.
+          const existing = await findJobForVideo(state.videoId);
+          if (existing && existing.job_id) {
+            state.jobId = existing.job_id;
+            try {
+              localStorage.setItem("avc_job", JSON.stringify({ jobId: state.jobId, videoId: state.videoId, base: state.base }));
+            } catch (e) { /* e'tiborsiz */ }
+            await pollJob();
+            return;
+          }
           throw new Error((payload && payload.detail) || `So'rov bajarilmadi (HTTP ${response.status}).`);
         }
 
@@ -650,6 +682,16 @@
 
         showStatus(snapshot.stage || "Ishlanmoqda…", Number(snapshot.progress) || 0);
         await sleep(900);
+      }
+    }
+
+    async function findJobForVideo(videoId) {
+      try {
+        const response = await fetch(`${state.base}/api/jobs/by-video/${videoId}`, { cache: "no-store" });
+        if (!response.ok) return null;
+        return await response.json();
+      } catch (e) {
+        return null;
       }
     }
 

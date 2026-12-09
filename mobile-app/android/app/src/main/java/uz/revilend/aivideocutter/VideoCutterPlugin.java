@@ -351,8 +351,8 @@ public class VideoCutterPlugin extends Plugin {
             res.put("sizeBytes", outSize);
             res.put("outputDuration", Math.round(totalKeepSec * 1000.0) / 1000.0);
             call.resolve(res);
-        } catch (Exception e) {
-            call.reject("Telefonda kesishda xatolik: " + e.getMessage());
+        } catch (Throwable t) {
+            call.reject("Telefonda kesishda xatolik: " + t.getClass().getSimpleName() + ": " + t.getMessage());
         } finally {
             FFmpegKitConfig.enableStatisticsCallback(null);
             if (cacheDir != null) {

@@ -36,7 +36,8 @@ dependencies {
     implementation "androidx.coordinatorlayout:coordinatorlayout:$androidxCoordinatorLayoutVersion"
     implementation "androidx.core:core-splashscreen:$coreSplashScreenVersion"
     implementation project(':capacitor-android')
-    implementation 'dev.ffmpegkit-maintained:ffmpeg-kit-full-gpl:8.1.7'
+    implementation 'dev.ffmpegkit-maintained:ffmpeg-kit-full-gpl:8.1.9'
+    implementation 'com.arthenica:smart-exception-java:0.2.1'
     testImplementation "junit:junit:$junitVersion"
     androidTestImplementation "androidx.test.ext:junit:$androidxJunitVersion"
     androidTestImplementation "androidx.test.espresso:espresso-core:$androidxEspressoCoreVersion"

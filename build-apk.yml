@@ -1,0 +1,96 @@
+name: Build Android APK
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-apk:
+    name: Capacitor 6 · assembleDebug
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: npm
+          cache-dependency-path: mobile-app/package-lock.json
+
+      - name: Set up Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Install npm dependencies
+        working-directory: mobile-app
+        run: npm ci
+
+      - name: Sync Capacitor (www -> android)
+        working-directory: mobile-app
+        run: npx cap sync android
+
+      - name: Configure Android SDK
+        shell: bash
+        run: |
+          set -euo pipefail
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          echo "SDK_ROOT=$SDK_ROOT"
+
+          if command -v sdkmanager >/dev/null 2>&1; then
+            SDKM="sdkmanager"
+          else
+            SDKM="$(find "$SDK_ROOT/cmdline-tools" -type f -name sdkmanager 2>/dev/null | head -n 1)"
+          fi
+          echo "sdkmanager=$SDKM"
+
+          echo "sdk.dir=$SDK_ROOT" > mobile-app/android/local.properties
+
+          yes | "$SDKM" --licenses > /dev/null 2>&1 || true
+          "$SDKM" --install "platform-tools" "platforms;android-34" "build-tools;34.0.0" || true
+
+          ls "$SDK_ROOT/platforms" || true
+          test -d "$SDK_ROOT/platforms/android-34"
+
+      - name: Build debug APK
+        working-directory: mobile-app/android
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleDebug --no-daemon --stacktrace
+
+      - name: Collect APK
+        run: |
+          mkdir -p dist
+          cp mobile-app/android/app/build/outputs/apk/debug/app-debug.apk dist/AI-Video-Cutter.apk
+          ls -lh dist
+
+      - name: Publish GitHub Release (Direct APK)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="v1.0.${{ github.run_number }}"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" dist/AI-Video-Cutter.apk --clobber
+          else
+            gh release create "$TAG" dist/AI-Video-Cutter.apk \
+              --title "AI Video Cutter $TAG" \
+              --notes "To'g'ridan-to'g'ri APK (zip siz). FFmpegKit 8.1.9 bilan aniq kadrda kesish." \
+              --latest
+          fi
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: AI-Video-Cutter-APK
+          path: dist/AI-Video-Cutter.apk
+          if-no-files-found: error
+          retention-days: 30

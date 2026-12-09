@@ -219,8 +219,17 @@ public class VideoCutterPlugin extends Plugin {
             if (baseStem.length() > 60) baseStem = baseStem.substring(0, 60);
             String outFileName = baseStem + "_cut_" + System.currentTimeMillis() + ".mp4";
 
-            File cacheDir = new File(getContext().getCacheDir(), "cuts");
+            File baseCache = getContext().getExternalCacheDir();
+            if (baseCache == null) baseCache = getContext().getCacheDir();
+            File cacheDir = new File(baseCache, "cuts");
             if (!cacheDir.exists()) cacheDir.mkdirs();
+            // Eski qolib ketgan vaqtinchalik fayllarni tozalash
+            File[] oldFiles = cacheDir.listFiles();
+            if (oldFiles != null) {
+                for (File f : oldFiles) {
+                    f.delete();
+                }
+            }
             tempOut = new File(cacheDir, outFileName);
 
             muxer = new MediaMuxer(tempOut.getAbsolutePath(), MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4);
@@ -232,7 +241,6 @@ public class VideoCutterPlugin extends Plugin {
                     muxAudioTrack = muxer.addTrack(audioFormat);
                     hasAudio = true;
                 } catch (Exception ignored) {
-                    // Audio kodek MP4 ga mos kelmasa (masalan AC3/DTS) faqat video oqimi bilan davom etamiz
                     hasAudio = false;
                 }
             }
@@ -247,7 +255,7 @@ public class VideoCutterPlugin extends Plugin {
             for (double[] r : ranges) totalKeepSec += (r[1] - r[0]);
             if (totalKeepSec <= 0.0) totalKeepSec = 1.0;
 
-            int bufferSize = 2 * 1024 * 1024;
+            int bufferSize = 4 * 1024 * 1024;
             if (videoFormat.containsKey(MediaFormat.KEY_MAX_INPUT_SIZE)) {
                 bufferSize = Math.max(bufferSize, videoFormat.getInteger(MediaFormat.KEY_MAX_INPUT_SIZE));
             }
@@ -256,6 +264,8 @@ public class VideoCutterPlugin extends Plugin {
 
             long videoPtsOffsetUs = 0L;
             long audioPtsOffsetUs = 0L;
+            long lastVideoPtsUs = -1L;
+            long lastAudioPtsUs = -1L;
             double doneSec = 0.0;
             int lastReportedPct = 5;
 
@@ -266,12 +276,12 @@ public class VideoCutterPlugin extends Plugin {
 
                 videoExtractor.seekTo(startUs, MediaExtractor.SEEK_TO_PREVIOUS_SYNC);
                 long firstVideoSampleUs = -1L;
-                long maxVideoDeltaUs = 0L;
+                long maxSegVideoPtsUs = videoPtsOffsetUs;
 
                 while (true) {
-                    info.offset = 0;
-                    info.size = videoExtractor.readSampleData(buffer, 0);
-                    if (info.size < 0) break;
+                    buffer.clear();
+                    int sampleSize = videoExtractor.readSampleData(buffer, 0);
+                    if (sampleSize < 0) break;
 
                     long sampleTimeUs = videoExtractor.getSampleTime();
                     if (sampleTimeUs < 0) break;
@@ -281,9 +291,21 @@ public class VideoCutterPlugin extends Plugin {
                     if (sampleTimeUs > endUs) break;
 
                     long deltaUs = Math.max(0L, sampleTimeUs - firstVideoSampleUs);
-                    if (deltaUs > maxVideoDeltaUs) maxVideoDeltaUs = deltaUs;
+                    long outPtsUs = videoPtsOffsetUs + deltaUs;
+                    // B-frame'lar sababli PTS orqaga qaytmasligi uchun qat'iy o'suvchi tartib
+                    if (outPtsUs <= lastVideoPtsUs) {
+                        outPtsUs = lastVideoPtsUs + 1000L;
+                    }
+                    lastVideoPtsUs = outPtsUs;
+                    if (outPtsUs > maxSegVideoPtsUs) {
+                        maxSegVideoPtsUs = outPtsUs;
+                    }
 
-                    info.presentationTimeUs = videoPtsOffsetUs + deltaUs;
+                    buffer.position(0);
+                    buffer.limit(sampleSize);
+                    info.offset = 0;
+                    info.size = sampleSize;
+                    info.presentationTimeUs = outPtsUs;
                     info.flags = mapSampleFlags(videoExtractor.getSampleFlags());
                     muxer.writeSampleData(muxVideoTrack, buffer, info);
                     videoExtractor.advance();
@@ -295,15 +317,15 @@ public class VideoCutterPlugin extends Plugin {
                     }
                 }
 
-                long segmentActualUs = maxVideoDeltaUs + 33_333L;
+                long nextOffsetUs = Math.max(videoPtsOffsetUs + 33_333L, maxSegVideoPtsUs + 33_333L);
 
                 if (hasAudio && firstVideoSampleUs >= 0) {
                     audioExtractor.seekTo(firstVideoSampleUs, MediaExtractor.SEEK_TO_CLOSEST_SYNC);
                     long firstAudioSampleUs = -1L;
                     while (true) {
-                        info.offset = 0;
-                        info.size = audioExtractor.readSampleData(buffer, 0);
-                        if (info.size < 0) break;
+                        buffer.clear();
+                        int sampleSize = audioExtractor.readSampleData(buffer, 0);
+                        if (sampleSize < 0) break;
 
                         long sampleTimeUs = audioExtractor.getSampleTime();
                         if (sampleTimeUs < 0) break;
@@ -313,15 +335,25 @@ public class VideoCutterPlugin extends Plugin {
                         if (sampleTimeUs > endUs) break;
 
                         long deltaUs = Math.max(0L, sampleTimeUs - firstAudioSampleUs);
-                        info.presentationTimeUs = audioPtsOffsetUs + deltaUs;
+                        long outAudioPtsUs = audioPtsOffsetUs + deltaUs;
+                        if (outAudioPtsUs <= lastAudioPtsUs) {
+                            outAudioPtsUs = lastAudioPtsUs + 1000L;
+                        }
+                        lastAudioPtsUs = outAudioPtsUs;
+
+                        buffer.position(0);
+                        buffer.limit(sampleSize);
+                        info.offset = 0;
+                        info.size = sampleSize;
+                        info.presentationTimeUs = outAudioPtsUs;
                         info.flags = mapSampleFlags(audioExtractor.getSampleFlags());
                         muxer.writeSampleData(muxAudioTrack, buffer, info);
                         audioExtractor.advance();
                     }
                 }
 
-                videoPtsOffsetUs += segmentActualUs;
-                audioPtsOffsetUs = videoPtsOffsetUs;
+                videoPtsOffsetUs = nextOffsetUs;
+                audioPtsOffsetUs = Math.max(nextOffsetUs, lastAudioPtsUs + 21_333L);
                 doneSec += (seg[1] - seg[0]);
             }
 

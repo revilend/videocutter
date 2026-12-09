@@ -47,6 +47,13 @@ import java.util.concurrent.Executors;
 public class VideoCutterPlugin extends Plugin {
 
     private final ExecutorService executor = Executors.newSingleThreadExecutor();
+    private volatile String lastFfmpegError = "";
+
+    private static class CutOptions {
+        String mode = "smart";      // smart | reencode | audio_only
+        String quality = "high";    // high | medium | compact
+        boolean mute = false;
+    }
 
     private static class CutPiece {
         final double startSec;
@@ -154,6 +161,11 @@ public class VideoCutterPlugin extends Plugin {
         String filename = call.getString("filename", "video.mp4");
         JSArray keepArr = call.getArray("keepRanges");
 
+        CutOptions opts = new CutOptions();
+        opts.mode = call.getString("mode", "smart");
+        opts.quality = call.getString("quality", "high");
+        opts.mute = Boolean.TRUE.equals(call.getBoolean("mute", false));
+
         if (uriStr == null || uriStr.isEmpty()) {
             call.reject("Video URI berilmadi.");
             return;
@@ -183,7 +195,7 @@ public class VideoCutterPlugin extends Plugin {
             return;
         }
 
-        executor.execute(() -> performCut(call, Uri.parse(uriStr), filename, ranges));
+        executor.execute(() -> performCut(call, Uri.parse(uriStr), filename, ranges, opts));
     }
 
     private void emitProgress(int percent, String stage) {
@@ -193,7 +205,7 @@ public class VideoCutterPlugin extends Plugin {
         notifyListeners("cutProgress", data);
     }
 
-    private MediaMeta inspectMedia(Uri sourceUri, List<double[]> ranges) throws Exception {
+    private MediaMeta inspectMedia(Uri sourceUri, List<double[]> ranges, CutOptions opts) throws Exception {
         MediaMeta meta = new MediaMeta();
         MediaExtractor extractor = new MediaExtractor();
         ParcelFileDescriptor pfd = null;
@@ -240,11 +252,14 @@ public class VideoCutterPlugin extends Plugin {
                 }
             }
 
-            boolean smartCapable = ("video/avc".equalsIgnoreCase(meta.videoMime)
+            boolean allowSmart = "smart".equals(opts.mode)
+                    && "high".equals(opts.quality)
+                    && !opts.mute
+                    && ("video/avc".equalsIgnoreCase(meta.videoMime)
                     || "video/hevc".equalsIgnoreCase(meta.videoMime))
                     && meta.rotation == 0;
 
-            if (smartCapable) {
+            if (allowSmart) {
                 extractor.selectTrack(videoTrackIdx);
                 for (double[] r : ranges) {
                     double segStart = r[0];
@@ -301,18 +316,28 @@ public class VideoCutterPlugin extends Plugin {
         return meta;
     }
 
-    private void performCut(PluginCall call, Uri sourceUri, String originalName, List<double[]> ranges) {
+    private void performCut(PluginCall call, Uri sourceUri, String originalName, List<double[]> ranges, CutOptions opts) {
         File cacheDir = null;
         File tempOut = null;
+        lastFfmpegError = "";
 
         try {
             emitProgress(4, "Kino tahlil qilinmoqda…");
-            MediaMeta meta = inspectMedia(sourceUri, ranges);
+            MediaMeta meta = inspectMedia(sourceUri, ranges, opts);
+
+            if ("audio_only".equals(opts.mode) && !meta.hasAudio) {
+                call.reject("Bu videoda ovoz oqimi topilmadi.");
+                return;
+            }
 
             String baseStem = originalName.replaceAll("\\.[^.]+$", "").replaceAll("[^A-Za-z0-9._-]+", "_");
             if (baseStem.isEmpty()) baseStem = "video";
             if (baseStem.length() > 60) baseStem = baseStem.substring(0, 60);
-            String outFileName = baseStem + "_cut_" + System.currentTimeMillis() + ".mp4";
+
+            boolean audioOnly = "audio_only".equals(opts.mode);
+            String ext = audioOnly ? ".m4a" : ".mp4";
+            String mimeType = audioOnly ? "audio/mp4" : "video/mp4";
+            String outFileName = baseStem + (audioOnly ? "_audio_" : "_cut_") + System.currentTimeMillis() + ext;
 
             File baseCache = getContext().getExternalCacheDir();
             if (baseCache == null) baseCache = getContext().getCacheDir();
@@ -326,22 +351,29 @@ public class VideoCutterPlugin extends Plugin {
             for (double[] r : ranges) totalKeepSec += (r[1] - r[0]);
             if (totalKeepSec <= 0.0) totalKeepSec = 1.0;
 
-            boolean ok = runPiecesPipeline(sourceUri, meta, meta.smartPieces, cacheDir, tempOut, totalKeepSec);
-            if (!ok) {
-                cleanupPartsOnly(cacheDir, tempOut);
-                List<CutPiece> fallbackPieces = new ArrayList<>();
-                for (double[] r : ranges) {
-                    fallbackPieces.add(new CutPiece(r[0], r[1], false));
-                }
-                ok = runPiecesPipeline(sourceUri, meta, fallbackPieces, cacheDir, tempOut, totalKeepSec);
-                if (!ok) {
-                    call.reject("FFmpeg bilan kesishda xatolik yuz berdi.");
-                    return;
+            boolean ok;
+            if (audioOnly) {
+                ok = runAudioOnlyPipeline(sourceUri, meta, ranges, cacheDir, tempOut, totalKeepSec);
+            } else {
+                ok = runPiecesPipeline(sourceUri, meta, meta.smartPieces, cacheDir, tempOut, totalKeepSec, opts);
+                if (!ok && "smart".equals(opts.mode)) {
+                    cleanupPartsOnly(cacheDir, tempOut);
+                    List<CutPiece> fallbackPieces = new ArrayList<>();
+                    for (double[] r : ranges) {
+                        fallbackPieces.add(new CutPiece(r[0], r[1], false));
+                    }
+                    ok = runPiecesPipeline(sourceUri, meta, fallbackPieces, cacheDir, tempOut, totalKeepSec, opts);
                 }
             }
 
+            if (!ok) {
+                String tailErr = lastFfmpegError.isEmpty() ? "" : ("\n" + lastFfmpegError);
+                call.reject("FFmpeg bilan kesishda xatolik yuz berdi." + tailErr);
+                return;
+            }
+
             emitProgress(95, "Downloads papkasiga saqlanmoqda…");
-            String savedUriStr = saveToDownloads(tempOut, outFileName);
+            String savedUriStr = saveToDownloads(tempOut, outFileName, mimeType);
             long outSize = tempOut.length();
 
             emitProgress(100, "Tayyor!");
@@ -361,10 +393,24 @@ public class VideoCutterPlugin extends Plugin {
         }
     }
 
-    private boolean runPiecesPipeline(
+    private void captureSessionError(FFmpegSession session) {
+        if (session == null) return;
+        String logs = session.getAllLogsAsString();
+        if (logs == null || logs.trim().isEmpty()) return;
+        String[] lines = logs.trim().split("\\r?\\n");
+        int start = Math.max(0, lines.length - 3);
+        StringBuilder sb = new StringBuilder();
+        for (int i = start; i < lines.length; i++) {
+            if (sb.length() > 0) sb.append(" | ");
+            sb.append(lines[i].trim());
+        }
+        lastFfmpegError = sb.toString();
+    }
+
+    private boolean runAudioOnlyPipeline(
             Uri sourceUri,
             MediaMeta meta,
-            List<CutPiece> pieces,
+            List<double[]> ranges,
             File cacheDir,
             File tempOut,
             double totalKeepSec
@@ -373,9 +419,92 @@ public class VideoCutterPlugin extends Plugin {
         final double[] doneSec = {0.0};
         final int[] lastPct = {8};
 
+        for (int i = 0; i < ranges.size(); i++) {
+            double[] r = ranges.get(i);
+            double pieceDur = Math.max(0.05, r[1] - r[0]);
+            File partFile = new File(cacheDir, "audio_" + i + ".aac");
+            partFiles.add(partFile);
+
+            final int idx = i;
+            final double baseDone = doneSec[0];
+            FFmpegKitConfig.enableStatisticsCallback(stats -> {
+                if (stats == null) return;
+                double curSec = Math.max(0.0, stats.getTime() / 1000.0);
+                double frac = Math.min(1.0, (baseDone + Math.min(pieceDur, curSec)) / totalKeepSec);
+                int pct = 8 + (int) (frac * 80.0);
+                if (pct > lastPct[0]) {
+                    lastPct[0] = pct;
+                    emitProgress(pct, "Audio ajratilmoqda… (" + (idx + 1) + "/" + ranges.size() + ")");
+                }
+            });
+
+            String safIn = FFmpegKitConfig.getSafParameterForRead(getContext(), sourceUri);
+            String[] cmd = new String[]{
+                    "-ss", String.format(Locale.US, "%.3f", r[0]),
+                    "-i", safIn,
+                    "-t", String.format(Locale.US, "%.3f", pieceDur),
+                    "-vn",
+                    "-c:a", "aac",
+                    "-ar", String.valueOf(meta.audioSampleRate),
+                    "-ac", String.valueOf(meta.audioChannels),
+                    "-b:a", "192k",
+                    "-f", "adts",
+                    "-y", partFile.getAbsolutePath()
+            };
+
+            FFmpegSession session = FFmpegKit.executeWithArguments(cmd);
+            if (!ReturnCode.isSuccess(session.getReturnCode()) || !partFile.exists() || partFile.length() == 0) {
+                captureSessionError(session);
+                return false;
+            }
+            doneSec[0] += pieceDur;
+        }
+
+        emitProgress(90, "Audio birlashtirilmoqda…");
+        FFmpegKitConfig.enableStatisticsCallback(null);
+
+        File listFile = new File(cacheDir, "audio_concat.txt");
+        try (BufferedWriter bw = new BufferedWriter(new FileWriter(listFile))) {
+            for (File pf : partFiles) {
+                bw.write("file '" + pf.getAbsolutePath().replace("'", "'\\''") + "'");
+                bw.newLine();
+            }
+        }
+
+        FFmpegSession mergeSession = FFmpegKit.executeWithArguments(new String[]{
+                "-f", "concat",
+                "-safe", "0",
+                "-i", listFile.getAbsolutePath(),
+                "-c", "copy",
+                "-bsf:a", "aac_adtstoasc",
+                "-movflags", "+faststart",
+                "-y", tempOut.getAbsolutePath()
+        });
+        if (!ReturnCode.isSuccess(mergeSession.getReturnCode()) || !tempOut.exists() || tempOut.length() == 0) {
+            captureSessionError(mergeSession);
+            return false;
+        }
+        return true;
+    }
+
+    private boolean runPiecesPipeline(
+            Uri sourceUri,
+            MediaMeta meta,
+            List<CutPiece> pieces,
+            File cacheDir,
+            File tempOut,
+            double totalKeepSec,
+            CutOptions opts
+    ) throws Exception {
+        List<File> partFiles = new ArrayList<>();
+        final double[] doneSec = {0.0};
+        final int[] lastPct = {8};
+
         boolean isHevc = "video/hevc".equalsIgnoreCase(meta.videoMime);
         String vEnc = isHevc ? "libx265" : "libx264";
         String bsfVideo = isHevc ? "hevc_mp4toannexb" : "h264_mp4toannexb";
+        String crf = "compact".equals(opts.quality) ? "28" : ("medium".equals(opts.quality) ? "24" : "18");
+        boolean keepAudio = meta.hasAudio && !opts.mute;
 
         for (int i = 0; i < pieces.size(); i++) {
             CutPiece p = pieces.get(i);
@@ -411,7 +540,7 @@ public class VideoCutterPlugin extends Plugin {
                 cmd.add(String.format(Locale.US, "%.3f", pieceDur));
                 cmd.add("-map");
                 cmd.add("0:v:0");
-                if (meta.hasAudio) {
+                if (keepAudio) {
                     cmd.add("-map");
                     cmd.add("0:a:0");
                 }
@@ -434,19 +563,25 @@ public class VideoCutterPlugin extends Plugin {
                 cmd.add(String.format(Locale.US, "%.3f", pieceDur));
                 cmd.add("-map");
                 cmd.add("0:v:0");
-                if (meta.hasAudio) {
+                if (keepAudio) {
                     cmd.add("-map");
                     cmd.add("0:a:0");
+                } else {
+                    cmd.add("-an");
+                }
+                if ("compact".equals(opts.quality)) {
+                    cmd.add("-vf");
+                    cmd.add("scale=-2:'min(720,ih)'");
                 }
                 cmd.add("-c:v");
                 cmd.add(vEnc);
                 cmd.add("-preset");
                 cmd.add("ultrafast");
                 cmd.add("-crf");
-                cmd.add("18");
+                cmd.add(crf);
                 cmd.add("-pix_fmt");
                 cmd.add("yuv420p");
-                if (meta.hasAudio) {
+                if (keepAudio) {
                     cmd.add("-c:a");
                     cmd.add("aac");
                     cmd.add("-ar");
@@ -454,7 +589,7 @@ public class VideoCutterPlugin extends Plugin {
                     cmd.add("-ac");
                     cmd.add(String.valueOf(meta.audioChannels));
                     cmd.add("-b:a");
-                    cmd.add("128k");
+                    cmd.add("compact".equals(opts.quality) ? "96k" : "128k");
                 }
                 cmd.add("-f");
                 cmd.add("mpegts");
@@ -464,6 +599,7 @@ public class VideoCutterPlugin extends Plugin {
 
             FFmpegSession session = FFmpegKit.executeWithArguments(cmd.toArray(new String[0]));
             if (!ReturnCode.isSuccess(session.getReturnCode()) || !partFile.exists() || partFile.length() == 0) {
+                captureSessionError(session);
                 return false;
             }
             doneSec[0] += pieceDur;
@@ -490,7 +626,7 @@ public class VideoCutterPlugin extends Plugin {
         mergeCmd.add(listFile.getAbsolutePath());
         mergeCmd.add("-c");
         mergeCmd.add("copy");
-        if (meta.hasAudio) {
+        if (keepAudio) {
             mergeCmd.add("-bsf:a");
             mergeCmd.add("aac_adtstoasc");
         }
@@ -500,7 +636,11 @@ public class VideoCutterPlugin extends Plugin {
         mergeCmd.add(tempOut.getAbsolutePath());
 
         FFmpegSession mergeSession = FFmpegKit.executeWithArguments(mergeCmd.toArray(new String[0]));
-        return ReturnCode.isSuccess(mergeSession.getReturnCode()) && tempOut.exists() && tempOut.length() > 0;
+        if (!ReturnCode.isSuccess(mergeSession.getReturnCode()) || !tempOut.exists() || tempOut.length() == 0) {
+            captureSessionError(mergeSession);
+            return false;
+        }
+        return true;
     }
 
     private void cleanupPartsOnly(File dir, File keepOut) {
@@ -520,11 +660,11 @@ public class VideoCutterPlugin extends Plugin {
         }
     }
 
-    private String saveToDownloads(File sourceFile, String displayName) throws Exception {
+    private String saveToDownloads(File sourceFile, String displayName, String mimeType) throws Exception {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             ContentValues values = new ContentValues();
             values.put(MediaStore.Downloads.DISPLAY_NAME, displayName);
-            values.put(MediaStore.Downloads.MIME_TYPE, "video/mp4");
+            values.put(MediaStore.Downloads.MIME_TYPE, mimeType);
             values.put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/AIVideoCutter");
             values.put(MediaStore.Downloads.IS_PENDING, 1);
 

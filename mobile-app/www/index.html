@@ -61,12 +61,12 @@
     .pick-btn:disabled { opacity: 0.5; cursor: not-allowed; }
     .pick-name { display: block; font-size: 13px; font-weight: 600; color: #fff; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     .pick-meta { display: block; font-size: 11px; color: var(--muted); margin-top: 2px; }
-    .row { display: flex; gap: 8px; }
-    input[type="url"], textarea {
+    .row { display: flex; gap: 8px; align-items: center; }
+    input[type="url"], input[type="text"], select, textarea {
       width: 100%; border-radius: 11px; border: 1px solid var(--line);
       background: var(--card-2); color: #fff; padding: 10px 12px; font-size: 13px; font-family: inherit; outline: none;
     }
-    input[type="url"]:focus, textarea:focus { border-color: rgba(99,102,241,0.7); }
+    input[type="url"]:focus, input[type="text"]:focus, select:focus, textarea:focus { border-color: rgba(99,102,241,0.7); }
     textarea { resize: none; line-height: 1.45; }
     .btn {
       width: 100%; border: 0; border-radius: 12px; padding: 13px 16px;
@@ -74,7 +74,7 @@
       display: flex; align-items: center; justify-content: center; gap: 8px;
     }
     .btn-primary { background: linear-gradient(135deg, var(--accent), var(--accent-2)); color: #090d16; }
-    .btn-save { width: auto; padding: 10px 14px; background: var(--accent); color: #fff; font-size: 13px; border-radius: 11px; border: 0; font-weight: 600; cursor: pointer; }
+    .btn-save { width: auto; flex-shrink: 0; padding: 10px 14px; background: var(--accent); color: #fff; font-size: 13px; border-radius: 11px; border: 0; font-weight: 600; cursor: pointer; }
     .btn-outline { background: transparent; border: 1px solid var(--line); color: var(--muted); font-size: 12px; padding: 10px; }
     .btn:disabled { opacity: 0.4; cursor: not-allowed; }
     .bar-wrap { margin-top: 10px; }
@@ -88,16 +88,30 @@
       flex-shrink: 0; border-radius: 999px; border: 1px solid var(--line);
       background: var(--card-2); color: var(--muted); padding: 6px 11px; font-size: 11px; cursor: pointer;
     }
+    .grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 8px; }
+    .field-label { display: block; font-size: 11px; color: var(--muted); margin-bottom: 4px; }
+    .switch-row {
+      display: flex; align-items: center; justify-content: space-between;
+      background: var(--card-2); border: 1px solid var(--line); border-radius: 11px;
+      padding: 9px 12px; margin-top: 8px; font-size: 12px; color: var(--text);
+    }
     .stats { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 10px 0; }
     .stat { background: var(--card-2); border: 1px solid var(--line); border-radius: 10px; padding: 9px 10px; }
     .stat-k { font-size: 10px; color: var(--dim); text-transform: uppercase; }
     .stat-v { font-size: 13px; font-weight: 700; color: #fff; margin-top: 2px; }
+    .hist-item {
+      display: flex; align-items: center; justify-content: space-between; gap: 8px;
+      background: var(--card-2); border: 1px solid var(--line); border-radius: 11px;
+      padding: 9px 11px; margin-top: 7px;
+    }
+    .hist-name { font-size: 12px; font-weight: 600; color: #fff; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .hist-meta { font-size: 11px; color: var(--dim); margin-top: 2px; }
     .err-card {
       background: rgba(244,63,94,0.1); border: 1px solid rgba(244,63,94,0.35);
       border-radius: 14px; padding: 12px; margin-bottom: 12px; font-size: 12px; color: #fecdd3;
       display: flex; justify-content: space-between; gap: 10px; align-items: flex-start;
     }
-    .err-text { white-space: pre-line; line-height: 1.45; }
+    .err-text { white-space: pre-line; line-height: 1.45; word-break: break-word; }
     .hint { font-size: 11px; color: var(--dim); margin: 6px 0 0; line-height: 1.4; }
     .hidden { display: none !important; }
   </style>
@@ -114,7 +128,7 @@
         </div>
         <div>
           <p class="title">AI Video Cutter</p>
-          <p class="sub">Kino · AI buyruq · Telefonda tez kesish</p>
+          <p class="sub">Kino · AI buyruq · FFmpeg aniq kesish</p>
         </div>
       </div>
       <div class="header-right">
@@ -166,7 +180,7 @@
       </div>
     </section>
 
-    <!-- 2-qadam: Buyruq -->
+    <!-- 2-qadam: Buyruq va qo'lda oraliq -->
     <section class="card">
       <div class="step-head">
         <span class="step-title"><span class="badge-num" style="background:rgba(16,185,129,0.18);color:#6ee7b7;">2</span> Nimalarni kesib tashlash kerak?</span>
@@ -176,11 +190,48 @@
       <textarea id="promptInput" rows="3" maxlength="2000"
         placeholder="Masalan: 03:20 dan 04:30 gacha kesib tashla, keyin 1:15:00 dan 1:18:10 gacha va oxirgi 2 daqiqa"></textarea>
 
+      <div class="row" style="margin-top:8px;">
+        <input id="manualStart" type="text" placeholder="Boshi (03:26)">
+        <input id="manualEnd" type="text" placeholder="Oxiri (03:49)">
+        <button id="addRangeBtn" class="btn-save" type="button">+ Qo'shish</button>
+      </div>
+
       <div class="chips">
         <button type="button" class="chip example-chip">Boshidan 15 soniyani olib tashla</button>
         <button type="button" class="chip example-chip">Oxirgi 2 daqiqani kesib tashla</button>
         <button type="button" class="chip example-chip">03:20 dan 04:30 gacha olib tashla</button>
       </div>
+    </section>
+
+    <!-- 3-qadam: Rejim va Sifat -->
+    <section class="card">
+      <div class="step-head" style="margin-bottom:4px;">
+        <span class="step-title"><span class="badge-num" style="background:rgba(245,158,11,0.18);color:#fcd34d;">3</span> Kesish rejimi va sifat</span>
+      </div>
+
+      <div class="grid-2">
+        <div>
+          <label class="field-label" for="modeSelect">Rejim</label>
+          <select id="modeSelect">
+            <option value="smart">Smart-Cut (Tez + Aniq)</option>
+            <option value="reencode">To'liq qayta kodlash</option>
+            <option value="audio_only">Faqat audio (.m4a)</option>
+          </select>
+        </div>
+        <div>
+          <label class="field-label" for="qualitySelect">Sifat / Hajm</label>
+          <select id="qualitySelect">
+            <option value="high">Asl sifat (CRF 18)</option>
+            <option value="medium">O'rtacha (CRF 24)</option>
+            <option value="compact">Telegram 720p (CRF 28)</option>
+          </select>
+        </div>
+      </div>
+
+      <label class="switch-row" for="muteCheck">
+        <span>Ovozni o'chirish (Mute)</span>
+        <input id="muteCheck" type="checkbox" style="width:18px;height:18px;accent-color:var(--accent);">
+      </label>
 
       <button id="startBtn" type="button" class="btn btn-primary" style="margin-top:12px;" disabled>
         <span id="startBtnText">Avval video tanlang</span>
@@ -215,11 +266,21 @@
         Yangi video kesish
       </button>
     </section>
+
+    <!-- Oxirgi kesilganlar -->
+    <section id="historyCard" class="card hidden">
+      <div class="step-head" style="margin-bottom:4px;">
+        <span class="step-title">Oxirgi kesilganlar</span>
+        <button id="clearHistBtn" type="button" style="background:none;border:0;color:var(--dim);font-size:11px;cursor:pointer;">Tozalash</button>
+      </div>
+      <div id="historyList"></div>
+    </section>
   </div>
 
   <script>
     const DEFAULT_API_BASE = "https://videocutter-6to0.onrender.com";
     const STORAGE_KEY = "avc_server_url";
+    const HISTORY_KEY = "avc_cut_history";
 
     const $ = (id) => document.getElementById(id);
     const isNative = () => !!(window.Capacitor && window.Capacitor.isNativePlatform && window.Capacitor.isNativePlatform());
@@ -294,6 +355,58 @@
       $("serverUrl").value = state.base;
     }
 
+    function loadHistory() {
+      try {
+        return JSON.parse(localStorage.getItem(HISTORY_KEY) || "[]");
+      } catch (e) {
+        return [];
+      }
+    }
+
+    function saveHistoryItem(item) {
+      const list = loadHistory().filter((x) => x.savedUri !== item.savedUri);
+      list.unshift(item);
+      localStorage.setItem(HISTORY_KEY, JSON.stringify(list.slice(0, 5)));
+      renderHistory();
+    }
+
+    function renderHistory() {
+      const list = loadHistory();
+      const card = $("historyCard");
+      const wrap = $("historyList");
+      wrap.innerHTML = "";
+      if (!list.length) {
+        card.classList.add("hidden");
+        return;
+      }
+      card.classList.remove("hidden");
+      list.forEach((item) => {
+        const row = document.createElement("div");
+        row.className = "hist-item";
+        const info = document.createElement("div");
+        info.style.minWidth = "0";
+        info.style.flex = "1";
+        info.innerHTML = `<div class="hist-name"></div><div class="hist-meta"></div>`;
+        info.querySelector(".hist-name").textContent = item.filename || "video.mp4";
+        info.querySelector(".hist-meta").textContent = `${formatTime(item.duration)} · ${formatBytes(item.sizeBytes)}`;
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "btn-save";
+        btn.textContent = "Ochish";
+        btn.addEventListener("click", async () => {
+          const Share = plugin("Share");
+          if (Share && item.savedUri) {
+            try {
+              await Share.share({ title: item.filename, url: item.savedUri, dialogTitle: "Kesilgan video" });
+            } catch (e) {}
+          }
+        });
+        row.appendChild(info);
+        row.appendChild(btn);
+        wrap.appendChild(row);
+      });
+    }
+
     async function checkHealth(silent) {
       setHealthBadge("Tekshirilmoqda…", "");
       try {
@@ -315,6 +428,10 @@
 
     function updateUIState() {
       $("pickBtn").disabled = state.busy;
+      const mode = $("modeSelect").value;
+      $("qualitySelect").disabled = state.busy || mode === "audio_only";
+      $("muteCheck").disabled = state.busy || mode === "audio_only";
+
       const btn = $("startBtn");
       const txt = $("startBtnText");
       if (state.busy) {
@@ -325,7 +442,7 @@
         txt.textContent = "Avval video tanlang";
       } else {
         btn.disabled = false;
-        txt.textContent = "Kesishni boshlash";
+        txt.textContent = mode === "audio_only" ? "Audioni ajratish" : "Kesishni boshlash";
       }
     }
 
@@ -341,7 +458,6 @@
       $("statusCard").classList.add("hidden");
     }
 
-    // Oflayn oddiy vaqt parser (Render uxlagan yoki internet yo'q bo'lganda zaxira)
     function parseTimestampToken(tok) {
       const parts = tok.split(":").map(Number);
       if (parts.some((n) => !isFinite(n))) return null;
@@ -354,7 +470,6 @@
       const remove = [];
       const text = prompt.toLowerCase();
 
-      // 1) "HH:MM:SS dan HH:MM:SS gacha" yoki "MM:SS - MM:SS"
       const rangeRe = /(\d{1,2}:\d{2}(?::\d{2})?)\s*(?:dan|from|с|-|–|to|gacha)\s*(\d{1,2}:\d{2}(?::\d{2})?)/gi;
       let m;
       while ((m = rangeRe.exec(text)) !== null) {
@@ -363,7 +478,6 @@
         if (s !== null && e !== null && e > s) remove.push({ start: s, end: Math.min(e, duration) });
       }
 
-      // 2) "boshidan N soniya/daqiqa"
       const headRe = /(?:boshidan|start|from beginning)\s+(\d+(?:[.,]\d+)?)\s*(soniya|sekund|s|sec|daqiqa|minut|min|m)/i;
       const hm = text.match(headRe);
       if (hm) {
@@ -372,7 +486,6 @@
         if (val > 0 && val < duration) remove.push({ start: 0, end: val });
       }
 
-      // 3) "oxirgi N soniya/daqiqa"
       const tailRe = /(?:oxirgi|oxiridan|last)\s+(\d+(?:[.,]\d+)?)\s*(soniya|sekund|s|sec|daqiqa|minut|min|m)/i;
       const tm = text.match(tailRe);
       if (tm) {
@@ -438,7 +551,9 @@
     }
 
     async function getCutPlan(prompt, duration) {
-      // 1) Avval Render AI (/api/parse) ga 1 KB so'rov yuboramiz
+      if (!prompt) {
+        return { remove: [], keep: [{ start: 0, end: duration }] };
+      }
       try {
         const resp = await fetchWithTimeout(`${state.base}/api/parse`, {
           method: "POST",
@@ -453,7 +568,6 @@
           throw new Error(data.detail);
         }
       } catch (err) {
-        // Agar server uxlagan/oflayn bo'lsa, oddiy vaqt buyruqlarini oflayn yechamiz
         const localPlan = localParsePrompt(prompt, duration);
         if (localPlan) return localPlan;
         throw err;
@@ -466,7 +580,15 @@
     async function startCutting() {
       clearError();
       const prompt = $("promptInput").value.trim();
-      if (prompt.length < 3) { showError("Qaysi qismlarni kesishni yozing."); return; }
+      const mode = $("modeSelect").value;
+      const quality = $("qualitySelect").value;
+      const mute = $("muteCheck").checked;
+
+      const allowEmptyPrompt = (mode === "audio_only" || mute || quality !== "high");
+      if (prompt.length < 3 && !allowEmptyPrompt) {
+        showError("Qaysi qismlarni kesishni yozing.");
+        return;
+      }
 
       const VideoCutter = plugin("VideoCutter");
       if (!isNative() || !VideoCutter || !state.uri) {
@@ -492,6 +614,9 @@
           uri: state.uri,
           filename: state.filename,
           keepRanges: plan.keep,
+          mode,
+          quality,
+          mute,
         });
 
         state.savedUri = out.savedUri;
@@ -506,6 +631,13 @@
         $("statSize").textContent = formatBytes(out.sizeBytes);
         $("resultCard").classList.remove("hidden");
         $("resultCard").scrollIntoView({ behavior: "smooth", block: "start" });
+
+        saveHistoryItem({
+          filename: state.outFilename,
+          savedUri: state.savedUri,
+          duration: outDur,
+          sizeBytes: out.sizeBytes,
+        });
       } catch (err) {
         hideStatus();
         showError((err && err.message) || "Kesishda xatolik yuz berdi.");
@@ -518,7 +650,6 @@
       }
     }
 
-    // Hodisalar
     $("settingsToggle").addEventListener("click", () => $("settingsCard").classList.toggle("hidden"));
     $("saveServerBtn").addEventListener("click", async () => {
       const v = normalizeBase($("serverUrl").value) || DEFAULT_API_BASE;
@@ -541,12 +672,32 @@
       updateUIState();
     });
     $("promptInput").addEventListener("input", (e) => { $("charCount").textContent = `${e.target.value.length}/2000`; });
+    $("addRangeBtn").addEventListener("click", () => {
+      const s = $("manualStart").value.trim();
+      const e = $("manualEnd").value.trim();
+      if (!parseTimestampToken(s) && s !== "0:00" && s !== "00:00") {
+        showError("Boshlanish vaqtini to'g'ri yozing (masalan: 03:26)");
+        return;
+      }
+      if (!parseTimestampToken(e)) {
+        showError("Tugash vaqtini to'g'ri yozing (masalan: 03:49)");
+        return;
+      }
+      clearError();
+      const cur = $("promptInput").value.trim();
+      const snippet = `${s} dan ${e} gacha kesib tashla`;
+      $("promptInput").value = cur ? `${cur}, ${snippet}` : snippet;
+      $("charCount").textContent = `${$("promptInput").value.length}/2000`;
+      $("manualStart").value = "";
+      $("manualEnd").value = "";
+    });
     document.querySelectorAll(".example-chip").forEach((c) => {
       c.addEventListener("click", () => {
         $("promptInput").value = c.textContent.trim();
         $("charCount").textContent = `${$("promptInput").value.length}/2000`;
       });
     });
+    $("modeSelect").addEventListener("change", updateUIState);
     $("startBtn").addEventListener("click", startCutting);
     $("shareBtn").addEventListener("click", async () => {
       const Share = plugin("Share");
@@ -569,9 +720,14 @@
       $("pickSub").textContent = "Serverga yuklanmaydi — telefonda kesiladi (0 MB trafik)";
       updateUIState();
     });
+    $("clearHistBtn").addEventListener("click", () => {
+      localStorage.removeItem(HISTORY_KEY);
+      renderHistory();
+    });
 
     window.addEventListener("load", () => {
       loadServer();
+      renderHistory();
       updateUIState();
       checkHealth(true);
     });

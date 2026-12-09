@@ -507,6 +507,8 @@ def _cut_video_reencode(
         "libx264",
         "-preset",
         "ultrafast",
+        "-threads",
+        "2",
         "-crf",
         "23",
         "-pix_fmt",

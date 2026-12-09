@@ -3,309 +3,251 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
-  <meta name="theme-color" content="#070b12">
+  <meta name="theme-color" content="#090d16">
   <title>AI Video Cutter</title>
-  <script src="https://cdn.tailwindcss.com"></script>
-  <script>
-    tailwind.config = {
-      theme: {
-        extend: {
-          fontFamily: { sans: ['Inter', 'system-ui', 'sans-serif'] }
-        }
-      }
-    };
-  </script>
   <style>
-    :root { color-scheme: dark; }
-    * { -webkit-tap-highlight-color: transparent; }
-    html, body { overscroll-behavior-y: contain; }
-    body {
-      background:
-        radial-gradient(700px 420px at 15% -8%, rgba(99, 102, 241, 0.28), transparent 62%),
-        radial-gradient(600px 380px at 88% 2%, rgba(16, 185, 129, 0.16), transparent 60%),
-        #070b12;
-      font-family: Inter, system-ui, -apple-system, "Segoe UI", sans-serif;
-      min-height: 100vh;
+    :root {
+      color-scheme: dark;
+      --bg: #090d16;
+      --card: #111827;
+      --card-2: #0b101b;
+      --line: rgba(148, 163, 184, 0.16);
+      --text: #e2e8f0;
+      --muted: #94a3b8;
+      --dim: #64748b;
+      --accent: #6366f1;
+      --accent-2: #10b981;
     }
-    .card {
-      background: rgba(15, 22, 34, 0.78);
-      border: 1px solid rgba(148, 163, 184, 0.15);
-      box-shadow: 0 20px 40px -28px rgba(0, 0, 0, 0.95);
-      backdrop-filter: blur(12px);
+    * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+    html, body { margin: 0; padding: 0; overscroll-behavior-y: contain; background: var(--bg); color: var(--text); font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+    .wrap {
+      max-width: 520px;
+      margin: 0 auto;
+      padding: calc(14px + env(safe-area-inset-top)) 14px calc(24px + env(safe-area-inset-bottom));
     }
-    .safe-top { padding-top: calc(0.9rem + env(safe-area-inset-top)); }
-    .safe-bottom { padding-bottom: calc(1.2rem + env(safe-area-inset-bottom)); }
-    .fade-in { animation: fadeIn .28s ease both; }
-    @keyframes fadeIn { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
-    .spin { animation: spin 1s linear infinite; }
-    @keyframes spin { to { transform: rotate(360deg); } }
-    .bar-stripes {
-      background-image: linear-gradient(45deg, rgba(255,255,255,.2) 25%, transparent 25%, transparent 50%, rgba(255,255,255,.2) 50%, rgba(255,255,255,.2) 75%, transparent 75%, transparent);
-      background-size: 12px 12px;
-      animation: stripes 1s linear infinite;
+    header { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 14px; }
+    .brand { display: flex; align-items: center; gap: 10px; }
+    .logo {
+      width: 38px; height: 38px; border-radius: 11px;
+      background: linear-gradient(135deg, var(--accent), var(--accent-2));
+      display: grid; place-items: center; color: #090d16; flex-shrink: 0;
     }
-    @keyframes stripes { from { background-position: 0 0; } to { background-position: 24px 0; } }
-    input, textarea, button { font-family: inherit; }
-    textarea::placeholder { color: rgba(148, 163, 184, 0.55); }
-    video { background: #000; }
-    .chip-scroll { scrollbar-width: none; -ms-overflow-style: none; }
-    .chip-scroll::-webkit-scrollbar { display: none; }
-    .press:active { transform: scale(0.985); }
-    .press { transition: transform .12s ease, filter .15s ease; }
+    .title { font-size: 16px; font-weight: 700; margin: 0; color: #fff; }
+    .sub { font-size: 11px; color: var(--dim); margin: 2px 0 0; }
+    .header-right { display: flex; align-items: center; gap: 8px; }
+    .pill {
+      font-size: 11px; font-weight: 600; padding: 5px 10px; border-radius: 999px;
+      border: 1px solid var(--line); background: var(--card); color: var(--muted); white-space: nowrap;
+    }
+    .pill.ok { border-color: rgba(16,185,129,0.4); background: rgba(16,185,129,0.12); color: #6ee7b7; }
+    .pill.warn { border-color: rgba(245,158,11,0.4); background: rgba(245,158,11,0.12); color: #fcd34d; }
+    .pill.bad { border-color: rgba(244,63,94,0.4); background: rgba(244,63,94,0.12); color: #fda4af; }
+    .icon-btn {
+      width: 36px; height: 36px; border-radius: 10px; border: 1px solid var(--line);
+      background: var(--card); color: var(--muted); display: grid; place-items: center; cursor: pointer;
+    }
+    .card { background: var(--card); border: 1px solid var(--line); border-radius: 16px; padding: 14px; margin-bottom: 12px; }
+    .step-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 10px; }
+    .step-title { display: flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 700; color: #fff; }
+    .badge-num {
+      width: 22px; height: 22px; border-radius: 7px; font-size: 11px; font-weight: 700;
+      display: grid; place-items: center; background: rgba(99,102,241,0.18); color: #a5b4fc;
+    }
+    .pick-btn {
+      width: 100%; display: flex; align-items: center; gap: 12px; padding: 14px;
+      border-radius: 12px; border: 1px dashed rgba(148,163,184,0.3);
+      background: var(--card-2); color: var(--text); text-align: left; cursor: pointer;
+    }
+    .pick-btn:disabled { opacity: 0.5; cursor: not-allowed; }
+    .pick-name { display: block; font-size: 13px; font-weight: 600; color: #fff; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .pick-meta { display: block; font-size: 11px; color: var(--muted); margin-top: 2px; }
+    .row { display: flex; gap: 8px; }
+    input[type="url"], textarea {
+      width: 100%; border-radius: 11px; border: 1px solid var(--line);
+      background: var(--card-2); color: #fff; padding: 10px 12px; font-size: 13px; font-family: inherit; outline: none;
+    }
+    input[type="url"]:focus, textarea:focus { border-color: rgba(99,102,241,0.7); }
+    textarea { resize: none; line-height: 1.45; }
+    .btn {
+      width: 100%; border: 0; border-radius: 12px; padding: 13px 16px;
+      font-size: 14px; font-weight: 700; cursor: pointer; font-family: inherit;
+      display: flex; align-items: center; justify-content: center; gap: 8px;
+    }
+    .btn-primary { background: linear-gradient(135deg, var(--accent), var(--accent-2)); color: #090d16; }
+    .btn-save { width: auto; padding: 10px 14px; background: var(--accent); color: #fff; font-size: 13px; border-radius: 11px; border: 0; font-weight: 600; cursor: pointer; }
+    .btn-outline { background: transparent; border: 1px solid var(--line); color: var(--muted); font-size: 12px; padding: 10px; }
+    .btn:disabled { opacity: 0.4; cursor: not-allowed; }
+    .bar-wrap { margin-top: 10px; }
+    .bar-top { display: flex; justify-content: space-between; font-size: 12px; margin-bottom: 6px; color: var(--muted); }
+    .bar-top strong { color: #a5b4fc; }
+    .bar-bg { height: 7px; border-radius: 999px; background: #1e293b; overflow: hidden; }
+    .bar-fill { height: 100%; width: 0%; border-radius: 999px; background: linear-gradient(90deg, var(--accent), var(--accent-2)); transition: width 0.25s ease; }
+    .chips { display: flex; gap: 6px; overflow-x: auto; padding: 8px 0 2px; scrollbar-width: none; }
+    .chips::-webkit-scrollbar { display: none; }
+    .chip {
+      flex-shrink: 0; border-radius: 999px; border: 1px solid var(--line);
+      background: var(--card-2); color: var(--muted); padding: 6px 11px; font-size: 11px; cursor: pointer;
+    }
+    .stats { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 10px 0; }
+    .stat { background: var(--card-2); border: 1px solid var(--line); border-radius: 10px; padding: 9px 10px; }
+    .stat-k { font-size: 10px; color: var(--dim); text-transform: uppercase; }
+    .stat-v { font-size: 13px; font-weight: 700; color: #fff; margin-top: 2px; }
+    .err-card {
+      background: rgba(244,63,94,0.1); border: 1px solid rgba(244,63,94,0.35);
+      border-radius: 14px; padding: 12px; margin-bottom: 12px; font-size: 12px; color: #fecdd3;
+      display: flex; justify-content: space-between; gap: 10px; align-items: flex-start;
+    }
+    .err-text { white-space: pre-line; line-height: 1.45; }
+    .hint { font-size: 11px; color: var(--dim); margin: 6px 0 0; line-height: 1.4; }
+    .hidden { display: none !important; }
   </style>
 </head>
-<body class="text-slate-200 antialiased">
-
-  <div class="mx-auto w-full max-w-lg px-4 safe-top safe-bottom">
-
-    <!-- Header -->
-    <header class="flex items-center justify-between gap-3 pb-5">
-      <div class="flex items-center gap-3">
-        <div class="grid h-11 w-11 place-items-center rounded-2xl bg-gradient-to-br from-indigo-500 to-emerald-400 shadow-lg shadow-indigo-500/30">
-          <svg class="h-5 w-5 text-slate-950" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round">
-            <circle cx="6" cy="6" r="3"></circle>
-            <circle cx="6" cy="18" r="3"></circle>
-            <path d="M20 4 8.12 15.88"></path>
-            <path d="M14.47 14.48 20 20"></path>
-            <path d="M8.12 8.12 12 12"></path>
+<body>
+  <div class="wrap">
+    <header>
+      <div class="brand">
+        <div class="logo">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="6" cy="6" r="3"></circle><circle cx="6" cy="18" r="3"></circle>
+            <path d="M20 4 8.12 15.88"></path><path d="M14.47 14.48 20 20"></path><path d="M8.12 8.12 12 12"></path>
           </svg>
         </div>
         <div>
-          <p class="text-[15px] font-bold leading-tight text-white">AI Video Cutter</p>
-          <p class="text-[10px] uppercase tracking-[0.16em] text-slate-500">Groq · FFmpeg</p>
+          <p class="title">AI Video Cutter</p>
+          <p class="sub">Kino · AI buyruq · Telefonda tez kesish</p>
         </div>
       </div>
-      <button id="settingsToggle" type="button" aria-label="Server sozlamalari"
-        class="press grid h-10 w-10 place-items-center rounded-xl border border-slate-700/80 bg-slate-900/70 text-slate-400 hover:text-white">
-        <svg class="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-          <circle cx="12" cy="12" r="3"></circle>
-          <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1.08-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1.08 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z"></path>
-        </svg>
-      </button>
-    </header>
-
-    <!-- Server sozlamalari -->
-    <section id="settingsCard" class="card mb-4 rounded-2xl p-4">
-      <div class="mb-3 flex items-center justify-between">
-        <div>
-          <p class="text-[11px] font-semibold uppercase tracking-[0.14em] text-slate-400">Server URL</p>
-          <p class="mt-0.5 text-[11px] text-slate-500">Backend manzili (Render / Railway)</p>
-        </div>
-        <span id="healthBadge" class="rounded-full border border-slate-700 bg-slate-900/70 px-2.5 py-1 text-[10px] font-semibold text-slate-400">Tekshirilmagan</span>
-      </div>
-      <div class="flex gap-2">
-        <input id="serverUrl" type="url" inputmode="url" autocapitalize="off" autocorrect="off" spellcheck="false"
-          placeholder="https://ai-video-cutter-api.onrender.com"
-          class="min-w-0 flex-1 rounded-xl border border-slate-700 bg-slate-950/70 px-3 py-2.5 text-[13px] text-slate-100 outline-none focus:border-indigo-400/70">
-        <button id="saveServerBtn" type="button"
-          class="press shrink-0 rounded-xl bg-indigo-500 px-4 py-2.5 text-[13px] font-semibold text-white hover:bg-indigo-400">
-          Saqlash
+      <div class="header-right">
+        <span id="healthBadge" class="pill">Tayyor</span>
+        <button id="settingsToggle" class="icon-btn" type="button" aria-label="Server sozlamasi">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="12" cy="12" r="3"></circle>
+            <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1.08-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1.08 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z"></path>
+          </svg>
         </button>
       </div>
-      <p id="serverHint" class="mt-2 text-[11px] leading-relaxed text-slate-500">
-        Backend'ni deploy qilgandan keyin shu yerga uning manzilini kiriting.
-      </p>
+    </header>
+
+    <section id="settingsCard" class="card hidden">
+      <div class="step-head"><span class="step-title">AI Server manzili</span></div>
+      <div class="row">
+        <input id="serverUrl" type="url" inputmode="url" autocapitalize="off" autocorrect="off" spellcheck="false"
+          placeholder="https://videocutter-6to0.onrender.com">
+        <button id="saveServerBtn" class="btn-save" type="button">Saqlash</button>
+      </div>
+      <p id="serverHint" class="hint">Video serverga yuklanmaydi, faqat buyruq matni AI ga yuboriladi.</p>
     </section>
 
-    <!-- 1. Video -->
-    <section class="card mb-4 rounded-2xl p-4">
-      <div class="mb-3 flex items-center gap-2.5">
-        <span class="grid h-6 w-6 place-items-center rounded-lg bg-indigo-500/15 text-[11px] font-bold text-indigo-300">1</span>
-        <p class="text-[11px] font-semibold uppercase tracking-[0.14em] text-slate-300">Video tanlang</p>
+    <div id="errorCard" class="err-card hidden">
+      <div class="err-text" id="errorText"></div>
+      <button id="errorClose" type="button" style="background:none;border:0;color:#fda4af;font-size:16px;cursor:pointer;">✕</button>
+    </div>
+
+    <!-- 1-qadam: Video / Kino tanlash -->
+    <section class="card">
+      <div class="step-head">
+        <span class="step-title"><span class="badge-num">1</span> Video yoki kino tanlash</span>
+        <span id="videoStateTag" class="pill hidden">Tayyor</span>
       </div>
 
-      <button id="pickBtn" type="button"
-        class="press flex w-full items-center gap-3 rounded-xl border border-dashed border-slate-700 bg-slate-950/50 px-4 py-4 text-left hover:border-indigo-400/60">
-        <span class="grid h-11 w-11 shrink-0 place-items-center rounded-xl bg-slate-900 text-slate-400">
-          <svg class="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-            <path d="m22 8-6 4 6 4V8Z"></path>
-            <rect x="2" y="6" width="14" height="12" rx="2"></rect>
-          </svg>
+      <button id="pickBtn" type="button" class="pick-btn">
+        <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#818cf8" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="flex-shrink:0;">
+          <path d="m22 8-6 4 6 4V8Z"></path><rect x="2" y="6" width="14" height="12" rx="2"></rect>
+        </svg>
+        <span style="min-width:0;flex:1;">
+          <span id="pickLabel" class="pick-name">Video / kinoni tanlang</span>
+          <span id="pickSub" class="pick-meta">Serverga yuklanmaydi — telefonda kesiladi (0 MB trafik)</span>
         </span>
-        <span class="min-w-0">
-          <span class="block truncate text-[13px] font-semibold text-slate-100" id="pickLabel">Videoni tanlash</span>
-          <span class="block truncate text-[11px] text-slate-500" id="pickSub">Galereya yoki fayllardan (MP4, MOV, MKV…)</span>
-        </span>
-        <svg class="ml-auto h-4 w-4 shrink-0 text-slate-600" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"></path></svg>
       </button>
       <input id="fileInput" type="file" accept="video/*" class="hidden">
 
-      <div id="previewWrap" class="mt-3 hidden fade-in">
-        <div class="overflow-hidden rounded-xl border border-slate-800 bg-black">
-          <video id="previewVideo" class="max-h-64 w-full" controls preload="metadata" playsinline></video>
-        </div>
-        <div class="mt-2 flex flex-wrap items-center gap-1.5 text-[10px]">
-          <span id="badgeDuration" class="rounded-full border border-indigo-400/30 bg-indigo-500/10 px-2 py-1 font-medium text-indigo-300">—</span>
-          <span id="badgeSize" class="rounded-full border border-slate-700 bg-slate-900/70 px-2 py-1 text-slate-400">—</span>
-          <span id="badgeAudio" class="rounded-full border border-slate-700 bg-slate-900/70 px-2 py-1 text-slate-400">—</span>
-        </div>
-      </div>
-
-      <div id="uploadWrap" class="mt-3 hidden">
-        <div class="mb-1.5 flex items-center justify-between text-[11px]">
-          <span class="text-slate-400">Yuklanmoqda…</span>
-          <span id="uploadPercent" class="font-semibold text-indigo-300">0%</span>
-        </div>
-        <div class="h-1.5 w-full overflow-hidden rounded-full bg-slate-800">
-          <div id="uploadBar" class="bar-stripes h-full w-0 rounded-full bg-gradient-to-r from-indigo-500 to-sky-400 transition-all" style="width:0%"></div>
-        </div>
+      <div id="videoInfoBox" class="hidden">
+        <p id="videoMeta" class="hint" style="color:#cbd5e1;"></p>
       </div>
     </section>
 
-    <!-- 2. Buyruq -->
-    <section class="card mb-4 rounded-2xl p-4">
-      <div class="mb-3 flex items-center gap-2.5">
-        <span class="grid h-6 w-6 place-items-center rounded-lg bg-emerald-500/15 text-[11px] font-bold text-emerald-300">2</span>
-        <p class="text-[11px] font-semibold uppercase tracking-[0.14em] text-slate-300">Nimalarni olib tashlash kerak?</p>
+    <!-- 2-qadam: Buyruq -->
+    <section class="card">
+      <div class="step-head">
+        <span class="step-title"><span class="badge-num" style="background:rgba(16,185,129,0.18);color:#6ee7b7;">2</span> Nimalarni kesib tashlash kerak?</span>
+        <span id="charCount" style="font-size:11px;color:var(--dim);">0/2000</span>
       </div>
 
-      <textarea id="promptInput" rows="4" maxlength="2000"
-        class="w-full resize-none rounded-xl border border-slate-700 bg-slate-950/70 p-3 text-[13px] leading-relaxed text-slate-100 outline-none focus:border-indigo-400/70"
-        placeholder="Masalan: 03:20 dan 04:30 gacha kesib tashla, keyin oxirgi 15 soniyani ham olib tashla"></textarea>
-      <div class="mt-1 flex justify-between text-[10px] text-slate-600">
-        <span>Vaqtni 03:20, 3 daqiqa, oxirgi 15 soniya deb yozish mumkin</span>
-        <span id="charCount">0/2000</span>
+      <textarea id="promptInput" rows="3" maxlength="2000"
+        placeholder="Masalan: 03:20 dan 04:30 gacha kesib tashla, keyin 1:15:00 dan 1:18:10 gacha va oxirgi 2 daqiqa"></textarea>
+
+      <div class="chips">
+        <button type="button" class="chip example-chip">Boshidan 15 soniyani olib tashla</button>
+        <button type="button" class="chip example-chip">Oxirgi 2 daqiqani kesib tashla</button>
+        <button type="button" class="chip example-chip">03:20 dan 04:30 gacha olib tashla</button>
       </div>
 
-      <div class="chip-scroll mt-3 flex gap-2 overflow-x-auto pb-1">
-        <button type="button" class="example-chip shrink-0 rounded-full border border-slate-700 bg-slate-900/60 px-3 py-1.5 text-[11px] text-slate-300">03:20 dan 04:30 gacha kesib tashla</button>
-        <button type="button" class="example-chip shrink-0 rounded-full border border-slate-700 bg-slate-900/60 px-3 py-1.5 text-[11px] text-slate-300">Boshidan 10 soniya va oxirgi 1 daqiqani olib tashla</button>
-        <button type="button" class="example-chip shrink-0 rounded-full border border-slate-700 bg-slate-900/60 px-3 py-1.5 text-[11px] text-slate-300">08:10 dan 08:25 gacha, keyin oxirgi 15 soniya</button>
-      </div>
-
-      <button id="startBtn" type="button" disabled
-        class="press mt-4 flex w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-indigo-500 to-emerald-400 px-4 py-3.5 text-[14px] font-bold text-slate-950 shadow-lg shadow-indigo-500/25 disabled:opacity-40">
-        <svg class="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="m5 3 14 9-14 9V3Z"></path></svg>
-        <span id="startBtnText">Videoni kesishni boshlash</span>
+      <button id="startBtn" type="button" class="btn btn-primary" style="margin-top:12px;" disabled>
+        <span id="startBtnText">Avval video tanlang</span>
       </button>
     </section>
 
-    <!-- Status -->
-    <section id="statusCard" class="card mb-4 hidden rounded-2xl p-4">
-      <div class="flex items-center gap-3">
-        <svg class="spin h-6 w-6 shrink-0 text-indigo-300" viewBox="0 0 24 24" fill="none">
-          <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
-          <path class="opacity-90" fill="currentColor" d="M4 12a8 8 0 0 1 8-8V0C5.4 0 0 5.4 0 12h4Zm2 5.3A8 8 0 0 1 4 12H0c0 3.04 1.14 5.82 3 7.94l3-2.64Z"></path>
-        </svg>
-        <div class="min-w-0 flex-1">
-          <div class="flex items-center justify-between gap-2">
-            <p id="statusStage" class="truncate text-[12px] font-semibold text-white">Ishlanmoqda…</p>
-            <span id="statusPercent" class="shrink-0 text-[12px] font-bold text-indigo-300">0%</span>
-          </div>
-          <div class="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-slate-800">
-            <div id="statusBar" class="h-full w-0 rounded-full bg-gradient-to-r from-indigo-500 via-sky-400 to-emerald-400 transition-all duration-500" style="width:0%"></div>
-          </div>
-        </div>
+    <!-- Jarayon -->
+    <section id="statusCard" class="card hidden">
+      <div class="bar-top" style="margin-bottom:8px;">
+        <span id="statusStage" style="color:#fff;font-weight:600;">Ishlanmoqda…</span>
+        <strong id="statusPercent">0%</strong>
       </div>
-      <p class="mt-3 text-[10px] leading-relaxed text-slate-600">AI tahlil qiladi, FFmpeg kesadi va ulaydi. Jarayon serverda davom etadi: ilova yopilsa ham ish to'xtamaydi, qayta ochganingizda natija shu yerda ko'rinadi.</p>
+      <div class="bar-bg"><div id="statusBar" class="bar-fill"></div></div>
+      <p class="hint">Telefonda kesilmoqda. Tugagach avtomatik Downloads/AIVideoCutter papkasiga saqlanadi.</p>
     </section>
 
-    <!-- Error -->
-    <section id="errorCard" class="mb-4 hidden rounded-2xl border border-rose-500/30 bg-rose-500/10 p-4 fade-in">
-      <div class="flex items-start gap-2.5">
-        <svg class="mt-0.5 h-4 w-4 shrink-0 text-rose-300" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="10"></circle><path d="M12 8v5"></path><path d="M12 16h.01"></path></svg>
-        <div class="min-w-0 flex-1">
-          <p class="text-[12px] font-semibold text-rose-200">Xatolik</p>
-          <p id="errorText" class="mt-1 whitespace-pre-line break-words text-[11px] leading-relaxed text-rose-200/85"></p>
-        </div>
-        <button id="errorClose" type="button" class="shrink-0 text-rose-300/70" aria-label="Yopish">
-          <svg class="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="m6 6 12 12M18 6 6 18"></path></svg>
-        </button>
+    <!-- Natija -->
+    <section id="resultCard" class="card hidden">
+      <div class="step-head">
+        <span class="step-title" style="color:#6ee7b7;">Tayyor! Downloads/AIVideoCutter ga saqlandi</span>
       </div>
-    </section>
-
-    <!-- Result -->
-    <section id="resultCard" class="card mb-4 hidden rounded-2xl p-4 fade-in">
-      <div class="mb-3 flex items-center gap-2">
-        <span class="grid h-6 w-6 place-items-center rounded-lg bg-emerald-500/15 text-emerald-300">
-          <svg class="h-3.5 w-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="m5 13 4 4L19 7"></path></svg>
-        </span>
-        <p class="text-[13px] font-bold text-white">Video tayyor</p>
+      <div class="stats">
+        <div class="stat"><div class="stat-k">Asl uzunlik</div><div class="stat-v" id="statSource">—</div></div>
+        <div class="stat"><div class="stat-k">Natija</div><div class="stat-v" id="statOutput" style="color:#6ee7b7;">—</div></div>
+        <div class="stat"><div class="stat-k">Olib tashlandi</div><div class="stat-v" id="statRemoved" style="color:#fda4af;">—</div></div>
+        <div class="stat"><div class="stat-k">Yangi hajm</div><div class="stat-v" id="statSize">—</div></div>
       </div>
-
-      <div class="overflow-hidden rounded-xl border border-slate-800 bg-black">
-        <video id="resultVideo" class="max-h-64 w-full" controls preload="metadata" playsinline></video>
-      </div>
-
-      <div class="mt-3 grid grid-cols-2 gap-2 text-[11px]">
-        <div class="rounded-xl border border-slate-800 bg-slate-950/60 p-2.5">
-          <p class="text-[9px] uppercase tracking-wider text-slate-500">Manba</p>
-          <p id="statSource" class="mt-0.5 text-[13px] font-semibold text-slate-200">—</p>
-        </div>
-        <div class="rounded-xl border border-slate-800 bg-slate-950/60 p-2.5">
-          <p class="text-[9px] uppercase tracking-wider text-slate-500">Natija</p>
-          <p id="statOutput" class="mt-0.5 text-[13px] font-semibold text-emerald-300">—</p>
-        </div>
-        <div class="rounded-xl border border-slate-800 bg-slate-950/60 p-2.5">
-          <p class="text-[9px] uppercase tracking-wider text-slate-500">Olib tashlandi</p>
-          <p id="statRemoved" class="mt-0.5 text-[13px] font-semibold text-rose-300">—</p>
-        </div>
-        <div class="rounded-xl border border-slate-800 bg-slate-950/60 p-2.5">
-          <p class="text-[9px] uppercase tracking-wider text-slate-500">Hajm</p>
-          <p id="statSize" class="mt-0.5 text-[13px] font-semibold text-slate-200">—</p>
-        </div>
-      </div>
-
-      <div class="mt-3">
-        <p class="mb-1.5 text-[9px] font-semibold uppercase tracking-wider text-slate-500">Olib tashlangan oraliqlar</p>
-        <div id="removedList" class="flex flex-wrap gap-1.5"></div>
-      </div>
-
-      <button id="downloadBtn" type="button"
-        class="press mt-4 flex w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-emerald-400 to-sky-400 px-4 py-3.5 text-[14px] font-bold text-slate-950 shadow-lg shadow-emerald-500/20">
-        <svg class="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><path d="m7 10 5 5 5-5"></path><path d="M12 15V3"></path></svg>
-        <span id="downloadBtnText">Yuklab olish / Saqlash</span>
+      <button id="shareBtn" type="button" class="btn btn-primary">
+        <span id="shareBtnText">Ulashish / Ochish</span>
       </button>
-      <p class="mt-2 text-center text-[10px] text-slate-600">Fayl serverda vaqtincha saqlanadi va avtomatik o'chiriladi.</p>
-
-      <button id="againBtn" type="button" class="press mt-2 w-full rounded-xl border border-slate-700 px-4 py-2.5 text-[12px] font-medium text-slate-400">
-        Yangi video bilan davom etish
+      <button id="againBtn" type="button" class="btn btn-outline" style="margin-top:8px;">
+        Yangi video kesish
       </button>
     </section>
-
-    <footer class="pb-2 text-center text-[10px] text-slate-600">
-      AI Video Cutter v1.0 · uz.revilend.aivideocutter
-    </footer>
   </div>
 
   <script>
-    const $ = (id) => document.getElementById(id);
+    const DEFAULT_API_BASE = "https://videocutter-6to0.onrender.com";
     const STORAGE_KEY = "avc_server_url";
+
+    const $ = (id) => document.getElementById(id);
     const isNative = () => !!(window.Capacitor && window.Capacitor.isNativePlatform && window.Capacitor.isNativePlatform());
     const plugin = (name) => (window.Capacitor && window.Capacitor.Plugins ? window.Capacitor.Plugins[name] : null);
 
     const state = {
-      base: "",
+      base: DEFAULT_API_BASE,
+      uri: null,
       file: null,
-      videoId: null,
+      filename: "",
+      sizeBytes: 0,
       duration: 0,
-      hasAudio: false,
-      jobId: null,
-      result: null,
       busy: false,
-      maxUploadMb: 0,
+      savedUri: null,
+      outFilename: "",
     };
 
-    // ---------------- Formatlash yordamchilari ----------------
-    function formatTime(seconds) {
-      const total = Math.max(0, Number(seconds) || 0);
-      const h = Math.floor(total / 3600);
-      const m = Math.floor((total % 3600) / 60);
-      const s = Math.floor(total % 60);
-      const t = Math.floor((total * 10) % 10);
+    function formatTime(sec) {
+      const t = Math.max(0, Number(sec) || 0);
+      const h = Math.floor(t / 3600);
+      const m = Math.floor((t % 3600) / 60);
+      const s = Math.floor(t % 60);
       const pad = (n) => String(n).padStart(2, "0");
-      return h > 0 ? `${h}:${pad(m)}:${pad(s)}.${t}` : `${pad(m)}:${pad(s)}.${t}`;
+      return h > 0 ? `${h}:${pad(m)}:${pad(s)}` : `${pad(m)}:${pad(s)}`;
     }
 
-    function formatShort(seconds) {
-      const total = Math.round(Math.max(0, Number(seconds) || 0));
-      const m = Math.floor(total / 60);
-      const s = total % 60;
-      return m > 0 ? `${m} daq ${s} s` : `${s} s`;
-    }
-
-    function formatBytes(bytes) {
-      const v = Number(bytes) || 0;
+    function formatBytes(b) {
+      const v = Number(b) || 0;
       if (v < 1024) return `${v} B`;
       if (v < 1048576) return `${(v / 1024).toFixed(1)} KB`;
       if (v < 1073741824) return `${(v / 1048576).toFixed(1)} MB`;
@@ -313,15 +255,24 @@
     }
 
     function normalizeBase(raw) {
-      let value = (raw || "").trim();
-      if (!value) return "";
-      if (!/^https?:\/\//i.test(value)) value = `https://${value}`;
-      return value.replace(/\/+$/, "");
+      let v = (raw || "").trim();
+      if (!v) return "";
+      if (!/^https?:\/\//i.test(v)) v = `https://${v}`;
+      return v.replace(/\/+$/, "");
     }
 
-    // ---------------- Xatoliklar ----------------
-    function showError(message) {
-      $("errorText").textContent = message || "Noma'lum xatolik.";
+    async function fetchWithTimeout(url, options = {}, timeoutMs = 25000) {
+      const ctrl = new AbortController();
+      const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+      try {
+        return await fetch(url, { ...options, signal: ctrl.signal });
+      } finally {
+        clearTimeout(timer);
+      }
+    }
+
+    function showError(msg) {
+      $("errorText").textContent = msg || "Xatolik yuz berdi.";
       $("errorCard").classList.remove("hidden");
       $("errorCard").scrollIntoView({ behavior: "smooth", block: "center" });
     }
@@ -331,611 +282,298 @@
       $("errorText").textContent = "";
     }
 
-    // ---------------- Server sozlamalari ----------------
-    function loadServer() {
-      const saved = localStorage.getItem(STORAGE_KEY) || "";
-      state.base = normalizeBase(saved);
-      $("serverUrl").value = state.base;
-      if (!state.base) {
-        $("serverHint").textContent = "Server manzilini kiriting (masalan https://ai-video-cutter-api.onrender.com) va Saqlash tugmasini bosing.";
-        $("settingsCard").classList.remove("hidden");
-      }
-      updateStartButton();
+    function setHealthBadge(text, tone) {
+      const el = $("healthBadge");
+      el.textContent = text;
+      el.className = `pill ${tone || ""}`;
     }
 
-    function setHealthBadge(text, tone) {
-      const badge = $("healthBadge");
-      badge.textContent = text;
-      const tones = {
-        ok: "border-emerald-400/40 bg-emerald-500/10 text-emerald-300",
-        warn: "border-amber-400/40 bg-amber-500/10 text-amber-300",
-        bad: "border-rose-400/40 bg-rose-500/10 text-rose-300",
-        idle: "border-slate-700 bg-slate-900/70 text-slate-400",
-      };
-      badge.className = `rounded-full border px-2.5 py-1 text-[10px] font-semibold ${tones[tone] || tones.idle}`;
+    function loadServer() {
+      const saved = normalizeBase(localStorage.getItem(STORAGE_KEY) || "");
+      state.base = saved || DEFAULT_API_BASE;
+      $("serverUrl").value = state.base;
     }
 
     async function checkHealth(silent) {
-      if (!state.base) {
-        setHealthBadge("URL yo'q", "idle");
-        if (!silent) showError("Avval server URL manzilini kiriting.");
-        return false;
-      }
-      setHealthBadge("Tekshirilmoqda…", "idle");
-      if (!silent) $("serverHint").textContent = "Server tekshirilmoqda… (Render bepul tarifda uxlab yotgan bo'lsa 30–60 s kutadi)";
+      setHealthBadge("Tekshirilmoqda…", "");
       try {
-        // Render free: 15 daqiqa harakatsizlikdan keyin konteyner uxlaydi va birinchi
-        // so'rov 30–60 s gacha davom etadi. Shuning uchun 12 s emas, 60 s kutamiz.
-        const controller = new AbortController();
-        const timer = setTimeout(() => controller.abort(), 60000);
-        const response = await fetch(`${state.base}/api/health`, {
-          signal: controller.signal,
-          cache: "no-store",
-        });
-        clearTimeout(timer);
-        if (!response.ok) throw new Error(`HTTP ${response.status}`);
-        const data = await response.json();
-        state.maxUploadMb = Number(data.max_upload_mb) || 0;
+        const resp = await fetchWithTimeout(`${state.base}/api/health`, { cache: "no-store" }, 45000);
+        if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+        const data = await resp.json();
         if (data.groq_configured) {
-          setHealthBadge("Server tayyor", "ok");
-          $("serverHint").textContent = state.maxUploadMb > 0
-            ? `Ulandi. Maksimal yuklash hajmi: ${state.maxUploadMb} MB.`
-            : "Ulandi. Yuklash hajmiga cheklov yo'q.";
+          setHealthBadge("AI tayyor", "ok");
         } else {
-          setHealthBadge("Kalit yo'q", "warn");
-          $("serverHint").textContent = "Server ishlayapti, lekin GROQ_API_KEY sozlanmagan. Backend'da Environment bo'limiga kalitni qo'shing.";
+          setHealthBadge("Oflayn rejim", "warn");
         }
         return true;
-      } catch (err) {
-        const reason = err && err.name === "AbortError"
-          ? "60 soniyada javob kelmadi (server uyg'onmayapti yoki manzil xato)"
-          : ((err && err.message) || "tarmoq xatosi");
-        setHealthBadge("Ulanmadi", "bad");
-        $("serverHint").textContent = `Serverga ulanib bo'lmadi (${state.base}). Sabab: ${reason}.`;
-        if (!silent) showError(
-          `Serverga ulanib bo'lmadi: ${state.base}\n` +
-          `Sabab: ${reason}.\n` +
-          "Tekshiring: 1) manzil Render'dagi haqiqiy URL bilan bir xilmi (oxirida / yo'q); " +
-          "2) telefon shu manzilni brauzerda ocha oladimi; 3) Render servisi \"Live\" holatdami."
-        );
+      } catch (e) {
+        setHealthBadge("Oflayn rejim", "warn");
+        if (!silent) showError("AI server uxlab yotibdi yoki internet yo'q. Oddiy vaqtlarni oflayn ham kesish mumkin.");
         return false;
       }
     }
 
-    async function saveServer() {
-      const value = normalizeBase($("serverUrl").value);
-      if (!value) {
-        showError("Server URL bo'sh bo'lmasligi kerak.");
-        return;
-      }
-      state.base = value;
-      $("serverUrl").value = value;
-      localStorage.setItem(STORAGE_KEY, value);
-      clearError();
-      await checkHealth(false);
-      updateStartButton();
-    }
-
-    // ---------------- Fayl tanlash ----------------
-    function pickFile() {
+    function updateUIState() {
+      $("pickBtn").disabled = state.busy;
+      const btn = $("startBtn");
+      const txt = $("startBtnText");
       if (state.busy) {
-        showError("Jarayon tugashini kuting.");
-        return;
+        btn.disabled = true;
+        txt.textContent = "Kesilmoqda…";
+      } else if (!state.uri && !state.file) {
+        btn.disabled = true;
+        txt.textContent = "Avval video tanlang";
+      } else {
+        btn.disabled = false;
+        txt.textContent = "Kesishni boshlash";
       }
-      $("fileInput").click();
     }
 
-    function onFileSelected(fileList) {
-      const file = fileList && fileList[0];
-      if (!file) return;
-      clearError();
-
-      const allowed = /\.(mp4|mov|mkv|avi|webm|m4v|flv|wmv|mpe?g|ts)$/i;
-      const looksLikeVideo = file.type ? file.type.startsWith("video/") : false;
-      if (!looksLikeVideo && !allowed.test(file.name)) {
-        showError("Bu fayl video emas. MP4, MOV, MKV, AVI, WEBM, M4V, FLV, WMV, MPEG yoki TS tanlang.");
-        return;
-      }
-
-      state.file = file;
-      $("pickLabel").textContent = file.name;
-      $("pickSub").textContent = formatBytes(file.size);
-
-      if (state.maxUploadMb > 0 && file.size > state.maxUploadMb * 1024 * 1024) {
-        showError(`Bu video juda katta (${formatBytes(file.size)}). Server limiti: ${state.maxUploadMb} MB.`);
-      }
-
-      const url = URL.createObjectURL(file);
-      $("previewVideo").src = url;
-      $("previewWrap").classList.remove("hidden");
-      $("badgeSize").textContent = formatBytes(file.size);
-      $("badgeAudio").textContent = "Audio: noma'lum";
-
-      $("previewVideo").onloadedmetadata = () => {
-        if (isFinite($("previewVideo").duration) && $("previewVideo").duration > 0) {
-          $("badgeDuration").textContent = formatTime($("previewVideo").duration);
-        }
-      };
-
-      resetResult();
-      state.videoId = null;
-      updateStartButton();
-    }
-
-    // ---------------- Yuklash ----------------
-    function setUploadProgress(percent) {
-      const value = Math.max(0, Math.min(100, percent));
-      $("uploadBar").style.width = `${value}%`;
-      $("uploadPercent").textContent = `${Math.round(value)}%`;
-    }
-
-    // Faylni 8 MB bo'laklarga bo'lib yuboramiz. Sekin internetda uzilish bo'lsa
-    // butun video qaytadan ketmaydi — faqat o'sha bo'lak qayta yuboriladi.
-    async function uploadFile() {
-      const file = state.file;
-      const startedAt = Date.now();
-      $("uploadWrap").classList.remove("hidden");
-      setUploadProgress(0);
-      showStatus("Yuklash boshlandi…", 2);
-
-      const initResponse = await fetch(`${state.base}/api/upload/init`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ filename: file.name, size: file.size }),
-      });
-      let init = {};
-      try { init = await initResponse.json(); } catch (e) { init = {}; }
-      if (!initResponse.ok || !init.upload_id) {
-        $("uploadWrap").classList.add("hidden");
-        throw new Error((init && init.detail) || `Yuklashni boshlab bo'lmadi (HTTP ${initResponse.status}).`);
-      }
-
-      const chunkSize = Number(init.chunk_size) || 8 * 1024 * 1024;
-      const total = file.size;
-      const count = Math.ceil(total / chunkSize);
-
-      for (let index = 0; index < count; index += 1) {
-        const start = index * chunkSize;
-        const end = Math.min(total, start + chunkSize);
-        let attempt = 0;
-
-        for (;;) {
-          attempt += 1;
-          try {
-            const response = await fetch(`${state.base}/api/upload/chunk/${init.upload_id}/${index}`, {
-              method: "PUT",
-              body: file.slice(start, end),
-            });
-            if (!response.ok) {
-              let payload = {};
-              try { payload = await response.json(); } catch (e) { payload = {}; }
-              throw new Error((payload && payload.detail) || `Bo'lak yuborilmadi (HTTP ${response.status}).`);
-            }
-            break;
-          } catch (err) {
-            if (attempt >= 3) {
-              $("uploadWrap").classList.add("hidden");
-              throw err;
-            }
-            await sleep(900 * attempt);
-          }
-        }
-
-        const percent = (end / total) * 100;
-        const seconds = Math.max(1, (Date.now() - startedAt) / 1000);
-        const speed = end / seconds;
-        const left = (total - end) / Math.max(speed, 1);
-        setUploadProgress(percent);
-        showStatus(
-          `Video yuklanmoqda: ${Math.round(percent)}% · ${formatBytes(speed)}/s · ~${formatShort(left)} qoldi`,
-          2 + percent * 0.38
-        );
-      }
-
-      const completeResponse = await fetch(`${state.base}/api/upload/complete/${init.upload_id}`, { method: "POST" });
-      let payload = {};
-      try { payload = await completeResponse.json(); } catch (e) { payload = {}; }
-      $("uploadWrap").classList.add("hidden");
-      if (!completeResponse.ok) {
-        throw new Error((payload && payload.detail) || `Yuklashni yakunlab bo'lmadi (HTTP ${completeResponse.status}).`);
-      }
-      setUploadProgress(100);
-      return payload;
-    }
-
-    // ---------------- Holat paneli ----------------
-    function showStatus(stage, percent) {
+    function showStatus(stage, pct) {
       $("statusCard").classList.remove("hidden");
       $("statusStage").textContent = stage;
-      $("statusPercent").textContent = `${Math.round(percent)}%`;
-      $("statusBar").style.width = `${Math.max(2, percent)}%`;
+      const p = Math.max(2, Math.min(100, Number(pct) || 0));
+      $("statusPercent").textContent = `${Math.round(p)}%`;
+      $("statusBar").style.width = `${p}%`;
     }
 
     function hideStatus() {
       $("statusCard").classList.add("hidden");
     }
 
-    function updateStartButton() {
-      const ready = !!state.file && !!state.base && !state.busy;
-      $("startBtn").disabled = !ready;
+    // Oflayn oddiy vaqt parser (Render uxlagan yoki internet yo'q bo'lganda zaxira)
+    function parseTimestampToken(tok) {
+      const parts = tok.split(":").map(Number);
+      if (parts.some((n) => !isFinite(n))) return null;
+      if (parts.length === 2) return parts[0] * 60 + parts[1];
+      if (parts.length === 3) return parts[0] * 3600 + parts[1] * 60 + parts[2];
+      return null;
     }
 
-    function setBusy(busy) {
-      state.busy = busy;
-      $("startBtnText").textContent = busy ? "Ishlanmoqda…" : "Videoni kesishni boshlash";
-      $("pickBtn").disabled = busy;
-      updateStartButton();
+    function localParsePrompt(prompt, duration) {
+      const remove = [];
+      const text = prompt.toLowerCase();
+
+      // 1) "HH:MM:SS dan HH:MM:SS gacha" yoki "MM:SS - MM:SS"
+      const rangeRe = /(\d{1,2}:\d{2}(?::\d{2})?)\s*(?:dan|from|с|-|–|to|gacha)\s*(\d{1,2}:\d{2}(?::\d{2})?)/gi;
+      let m;
+      while ((m = rangeRe.exec(text)) !== null) {
+        const s = parseTimestampToken(m[1]);
+        const e = parseTimestampToken(m[2]);
+        if (s !== null && e !== null && e > s) remove.push({ start: s, end: Math.min(e, duration) });
+      }
+
+      // 2) "boshidan N soniya/daqiqa"
+      const headRe = /(?:boshidan|start|from beginning)\s+(\d+(?:[.,]\d+)?)\s*(soniya|sekund|s|sec|daqiqa|minut|min|m)/i;
+      const hm = text.match(headRe);
+      if (hm) {
+        let val = parseFloat(hm[1].replace(",", "."));
+        if (/^(daqiqa|minut|min|m)/.test(hm[2])) val *= 60;
+        if (val > 0 && val < duration) remove.push({ start: 0, end: val });
+      }
+
+      // 3) "oxirgi N soniya/daqiqa"
+      const tailRe = /(?:oxirgi|oxiridan|last)\s+(\d+(?:[.,]\d+)?)\s*(soniya|sekund|s|sec|daqiqa|minut|min|m)/i;
+      const tm = text.match(tailRe);
+      if (tm) {
+        let val = parseFloat(tm[1].replace(",", "."));
+        if (/^(daqiqa|minut|min|m)/.test(tm[2])) val *= 60;
+        if (val > 0 && val < duration) remove.push({ start: Math.max(0, duration - val), end: duration });
+      }
+
+      if (!remove.length) return null;
+      remove.sort((a, b) => a.start - b.start);
+      const merged = [];
+      for (const r of remove) {
+        const s = Math.max(0, Math.min(r.start, duration));
+        const e = Math.max(0, Math.min(r.end, duration));
+        if (e <= s) continue;
+        if (merged.length && s <= merged[merged.length - 1].end + 0.05) {
+          merged[merged.length - 1].end = Math.max(merged[merged.length - 1].end, e);
+        } else {
+          merged.push({ start: s, end: e });
+        }
+      }
+
+      const keep = [];
+      let cur = 0;
+      for (const r of merged) {
+        if (r.start - cur >= 0.3) keep.push({ start: cur, end: r.start });
+        cur = Math.max(cur, r.end);
+      }
+      if (duration - cur >= 0.3) keep.push({ start: cur, end: duration });
+      if (!keep.length) return null;
+      return { remove: merged, keep };
     }
 
-    // ---------------- Asosiy jarayon ----------------
-    const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-
-    async function startProcessing() {
+    async function pickVideo() {
       clearError();
+      const VideoCutter = plugin("VideoCutter");
+      if (isNative() && VideoCutter) {
+        try {
+          const res = await VideoCutter.pickVideo();
+          state.uri = res.uri;
+          state.file = null;
+          state.filename = res.filename || "video.mp4";
+          state.sizeBytes = Number(res.sizeBytes) || 0;
+          state.duration = Number(res.duration) || 0;
 
-      if (!state.base) {
-        showError("Avval server URL manzilini sozlang.");
+          $("pickLabel").textContent = state.filename;
+          $("pickSub").textContent = `${formatTime(state.duration)} · ${formatBytes(state.sizeBytes)}`;
+          $("videoStateTag").textContent = "Tanlandi";
+          $("videoStateTag").className = "pill ok";
+          $("videoStateTag").classList.remove("hidden");
+          $("videoMeta").textContent = `Uzunlik: ${formatTime(state.duration)} · Hajm: ${formatBytes(state.sizeBytes)} (telefonda kesiladi)`;
+          $("videoInfoBox").classList.remove("hidden");
+          $("resultCard").classList.add("hidden");
+          updateUIState();
+        } catch (err) {
+          if (err && err.message && !String(err.message).includes("tanlanmadi")) {
+            showError(err.message);
+          }
+        }
         return;
       }
-      if (!state.file) {
-        showError("Avval video tanlang.");
-        return;
-      }
-      const prompt = $("promptInput").value.trim();
-      if (prompt.length < 3) {
-        showError("Buyruqni yozing: qaysi vaqt oralig'ini olib tashlash kerak?");
-        return;
-      }
+      $("fileInput").click();
+    }
 
-      setBusy(true);
-      resetResult();
-      showStatus("Server tekshirilmoqda…", 2);
-
+    async function getCutPlan(prompt, duration) {
+      // 1) Avval Render AI (/api/parse) ga 1 KB so'rov yuboramiz
       try {
-        // Server uxlab yotgan bo'lsa avval uyg'otamiz — aks holda upload tarmoq
-        // xatosi bilan tushib qoladi va sabab tushunarsiz bo'ladi.
-        let online = await checkHealth(true);
-        if (!online) {
-          showStatus("Server uyg'onmoqda…", 3);
-          await sleep(5000);
-          online = await checkHealth(true);
-        }
-        if (!online) {
-          throw new Error(
-            `Server javob bermadi: ${state.base}/api/health\n` +
-            "Render servisi uxlab yotgan (30–60 s kutib qayta urinib ko'ring) yoki Server URL xato."
-          );
-        }
-
-        const uploaded = await uploadFile();
-        state.videoId = uploaded.video_id;
-        state.duration = Number(uploaded.duration) || 0;
-        state.hasAudio = !!uploaded.has_audio;
-
-        $("badgeDuration").textContent = formatTime(state.duration);
-        $("badgeAudio").textContent = state.hasAudio ? "Audio bor" : "Audio yo'q";
-
-        showStatus("AI buyruqni tahlil qilmoqda…", 12);
-
-        const response = await fetch(`${state.base}/api/process`, {
+        const resp = await fetchWithTimeout(`${state.base}/api/parse`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ video_id: state.videoId, prompt }),
-        });
-
-        let payload = {};
-        try { payload = await response.json(); } catch (err) { payload = {}; }
-
-        if (!response.ok) {
-          // Serverda bu video uchun jarayon allaqachon ketayotgan bo'lishi mumkin.
-          const existing = await findJobForVideo(state.videoId);
-          if (existing && existing.job_id) {
-            state.jobId = existing.job_id;
-            try {
-              localStorage.setItem("avc_job", JSON.stringify({ jobId: state.jobId, videoId: state.videoId, base: state.base }));
-            } catch (e) { /* e'tiborsiz */ }
-            await pollJob();
-            return;
-          }
-          throw new Error((payload && payload.detail) || `So'rov bajarilmadi (HTTP ${response.status}).`);
+          body: JSON.stringify({ prompt, duration }),
+        }, 25000);
+        const data = await resp.json().catch(() => ({}));
+        if (resp.ok && Array.isArray(data.keep) && data.keep.length > 0) {
+          return data;
         }
-
-        state.jobId = payload.job_id;
-        // Jarayon serverda davom etadi. Ilova yopilsa ham natijani topish uchun saqlaymiz.
-        try {
-          localStorage.setItem("avc_job", JSON.stringify({ jobId: state.jobId, videoId: state.videoId, base: state.base }));
-        } catch (e) { /* e'tiborsiz */ }
-        await pollJob();
-      } catch (err) {
-        failJob(err && err.message ? err.message : "Kutilmagan xatolik.");
-      }
-    }
-
-    async function pollJob() {
-      let attempts = 0;
-
-      while (state.jobId) {
-        attempts += 1;
-        if (attempts > 1200) {
-          throw new Error("Jarayon juda uzoq davom etdi. Qayta urinib ko'ring.");
-        }
-
-        const response = await fetch(`${state.base}/api/jobs/${state.jobId}`, { cache: "no-store" });
-        if (!response.ok) {
-          let detail = "Jarayon holatini olishda xatolik.";
-          try {
-            const err = await response.json();
-            if (err && err.detail) detail = err.detail;
-          } catch (e) { /* e'tiborsiz */ }
-          throw new Error(detail);
-        }
-
-        const snapshot = await response.json();
-
-        if (snapshot.status === "done" && snapshot.result) {
-          onFinished(snapshot.result);
-          return;
-        }
-        if (snapshot.status === "error") {
-          throw new Error(snapshot.error || "Server xatolik qaytardi.");
-        }
-
-        showStatus(snapshot.stage || "Ishlanmoqda…", Number(snapshot.progress) || 0);
-        await sleep(900);
-      }
-    }
-
-    async function findJobForVideo(videoId) {
-      try {
-        const response = await fetch(`${state.base}/api/jobs/by-video/${videoId}`, { cache: "no-store" });
-        if (!response.ok) return null;
-        return await response.json();
-      } catch (e) {
-        return null;
-      }
-    }
-
-    function clearSavedJob() {
-      try { localStorage.removeItem("avc_job"); } catch (e) { /* e'tiborsiz */ }
-    }
-
-    async function resumeSavedJob() {
-      let saved = null;
-      try { saved = JSON.parse(localStorage.getItem("avc_job") || "null"); } catch (e) { saved = null; }
-      if (!saved || !saved.jobId) return;
-      if (!state.base) return;
-
-      // Jarayon hali serverda bormi — avval jimgina tekshiramiz.
-      try {
-        const check = await fetch(`${state.base}/api/jobs/${saved.jobId}`, { cache: "no-store" });
-        if (!check.ok) {
-          clearSavedJob();
-          return;
+        if (resp.status === 400 && data.detail) {
+          throw new Error(data.detail);
         }
       } catch (err) {
+        // Agar server uxlagan/oflayn bo'lsa, oddiy vaqt buyruqlarini oflayn yechamiz
+        const localPlan = localParsePrompt(prompt, duration);
+        if (localPlan) return localPlan;
+        throw err;
+      }
+      const fallback = localParsePrompt(prompt, duration);
+      if (fallback) return fallback;
+      throw new Error("Buyruqdan kesiladigan vaqt oralig'ini aniqlab bo'lmadi.");
+    }
+
+    async function startCutting() {
+      clearError();
+      const prompt = $("promptInput").value.trim();
+      if (prompt.length < 3) { showError("Qaysi qismlarni kesishni yozing."); return; }
+
+      const VideoCutter = plugin("VideoCutter");
+      if (!isNative() || !VideoCutter || !state.uri) {
+        showError("Telefonda kesish faqat Android ilovada ishlaydi.");
         return;
       }
 
-      state.jobId = saved.jobId;
-      state.videoId = saved.videoId || null;
-      setBusy(true);
-      showStatus("Oldingi jarayon tekshirilmoqda…", 5);
-      try {
-        await pollJob();
-      } catch (err) {
-        clearSavedJob();
-        failJob((err && err.message) || "Oldingi jarayonni tiklab bo'lmadi.");
-      }
-    }
-
-    function resetResult() {
-      state.result = null;
+      state.busy = true;
       $("resultCard").classList.add("hidden");
-      $("resultVideo").removeAttribute("src");
-      $("resultVideo").load();
-      $("removedList").innerHTML = "";
-    }
-
-    function onFinished(result) {
-      state.result = result;
-      state.jobId = null;
-      state.busy = false;
-      clearSavedJob();
-      hideStatus();
-      setBusy(false);
-
-      $("resultCard").classList.remove("hidden");
-
-      const absolute = state.base + result.output_url;
-      const cacheBusted = `${absolute}?v=${Date.now()}`;
-      $("resultVideo").src = cacheBusted;
-      $("resultVideo").load();
-
-      $("statSource").textContent = formatTime(result.source_duration);
-      $("statOutput").textContent = formatTime(result.output_duration);
-      $("statRemoved").textContent = formatShort(result.removed_duration);
-      $("statSize").textContent = formatBytes(result.size_bytes);
-
-      const list = $("removedList");
-      list.innerHTML = "";
-      (result.remove || []).forEach((item) => {
-        const chip = document.createElement("span");
-        chip.className = "rounded-full border border-rose-400/25 bg-rose-500/10 px-2 py-1 text-[10px] font-medium text-rose-300";
-        chip.textContent = item.label;
-        list.appendChild(chip);
-      });
-      if (!result.remove || result.remove.length === 0) list.textContent = "—";
-
-      $("resultCard").scrollIntoView({ behavior: "smooth", block: "start" });
-    }
-
-    function failJob(message) {
-      state.jobId = null;
-      state.busy = false;
-      clearSavedJob();
-      hideStatus();
-      setBusy(false);
-      showError(message);
-    }
-
-    // ---------------- Yuklab olish ----------------
-    async function downloadResult() {
-      if (!state.result) return;
-
-      const absolute = state.base + (state.result.download_url || state.result.output_url);
-      const filename = state.result.download_name || "AI-Video-Cutter.mp4";
-      const buttonText = $("downloadBtnText");
-
-      if (!isNative()) {
-        const link = document.createElement("a");
-        link.href = absolute;
-        link.download = filename;
-        link.rel = "noopener";
-        document.body.appendChild(link);
-        link.click();
-        link.remove();
-        return;
-      }
-
-      const Filesystem = plugin("Filesystem");
-      const Share = plugin("Share");
-      if (!Filesystem) {
-        showError("Fayl saqlash moduli topilmadi. Ilovani qayta o'rnatib ko'ring.");
-        return;
-      }
-
-      buttonText.textContent = "Yuklanmoqda…";
-      $("downloadBtn").disabled = true;
+      updateUIState();
+      showStatus("AI buyruqni tahlil qilmoqda…", 6);
 
       let progressHandle = null;
       try {
-        try {
-          progressHandle = await Filesystem.addListener("progress", (data) => {
-            if (data && data.contentLength) {
-              const percent = Math.round((data.bytes / data.contentLength) * 100);
-              buttonText.textContent = `Yuklanmoqda… ${percent}%`;
-            }
-          });
-        } catch (err) { /* progress ixtiyoriy */ }
+        const plan = await getCutPlan(prompt, state.duration);
+        showStatus("Telefonda kesish boshlandi…", 12);
 
-        const path = `AIVideoCutter/${filename}`;
-        await Filesystem.downloadFile({
-          url: absolute,
-          path,
-          directory: "CACHE",
-          recursive: true,
+        progressHandle = await VideoCutter.addListener("cutProgress", (ev) => {
+          if (ev) showStatus(ev.stage || "Kesilmoqda…", ev.percent || 15);
         });
 
-        const fileUri = await Filesystem.getUri({ path, directory: "CACHE" });
+        const out = await VideoCutter.cutVideo({
+          uri: state.uri,
+          filename: state.filename,
+          keepRanges: plan.keep,
+        });
 
-        if (Share) {
-          await Share.share({
-            title: filename,
-            text: "AI Video Cutter bilan kesilgan video",
-            files: [fileUri.uri],
-            dialogTitle: "Videoni saqlash yoki ulashish",
-          });
-          buttonText.textContent = "Yuklab olindi";
-        } else {
-          buttonText.textContent = "Fayl keshda saqlandi";
-        }
+        state.savedUri = out.savedUri;
+        state.outFilename = out.filename || "cut.mp4";
+        const outDur = Number(out.outputDuration) || 0;
+        const removedDur = Math.max(0, state.duration - outDur);
+
+        hideStatus();
+        $("statSource").textContent = formatTime(state.duration);
+        $("statOutput").textContent = formatTime(outDur);
+        $("statRemoved").textContent = formatTime(removedDur);
+        $("statSize").textContent = formatBytes(out.sizeBytes);
+        $("resultCard").classList.remove("hidden");
+        $("resultCard").scrollIntoView({ behavior: "smooth", block: "start" });
       } catch (err) {
-        const Browser = plugin("Browser");
-        if (Browser) {
-          try {
-            await Browser.open({ url: absolute });
-            buttonText.textContent = "Brauzerda ochildi";
-          } catch (e) {
-            showError("Videoni saqlab bo'lmadi. Internet aloqasini tekshiring.");
-          }
-        } else {
-          showError("Videoni saqlab bo'lmadi. Internet aloqasini tekshiring.");
-        }
+        hideStatus();
+        showError((err && err.message) || "Kesishda xatolik yuz berdi.");
       } finally {
         if (progressHandle && progressHandle.remove) {
-          try { await progressHandle.remove(); } catch (e) { /* e'tiborsiz */ }
+          try { await progressHandle.remove(); } catch (e) {}
         }
-        $("downloadBtn").disabled = false;
-        setTimeout(() => { buttonText.textContent = "Yuklab olish / Saqlash"; }, 2500);
+        state.busy = false;
+        updateUIState();
       }
     }
 
-    // ---------------- Hodisalar ----------------
-    $("settingsToggle").addEventListener("click", () => {
-      const card = $("settingsCard");
-      card.classList.toggle("hidden");
-      if (!card.classList.contains("hidden")) {
-        card.scrollIntoView({ behavior: "smooth", block: "start" });
-        $("serverUrl").focus();
-      }
+    // Hodisalar
+    $("settingsToggle").addEventListener("click", () => $("settingsCard").classList.toggle("hidden"));
+    $("saveServerBtn").addEventListener("click", async () => {
+      const v = normalizeBase($("serverUrl").value) || DEFAULT_API_BASE;
+      state.base = v;
+      $("serverUrl").value = v;
+      localStorage.setItem(STORAGE_KEY, v);
+      await checkHealth(false);
     });
-
-    $("saveServerBtn").addEventListener("click", saveServer);
-
-    $("serverUrl").addEventListener("keydown", (event) => {
-      if (event.key === "Enter") {
-        event.preventDefault();
-        saveServer();
-      }
+    $("errorClose").addEventListener("click", clearError);
+    $("pickBtn").addEventListener("click", () => { if (!state.busy) pickVideo(); });
+    $("fileInput").addEventListener("change", (e) => {
+      const f = e.target.files && e.target.files[0];
+      e.target.value = "";
+      if (!f) return;
+      state.file = f;
+      state.filename = f.name;
+      state.sizeBytes = f.size;
+      $("pickLabel").textContent = f.name;
+      $("pickSub").textContent = formatBytes(f.size);
+      updateUIState();
     });
-
-    $("pickBtn").addEventListener("click", pickFile);
-    $("fileInput").addEventListener("change", (event) => {
-      onFileSelected(event.target.files);
-      event.target.value = "";
-    });
-
-    $("startBtn").addEventListener("click", startProcessing);
-
-    $("promptInput").addEventListener("input", (event) => {
-      $("charCount").textContent = `${event.target.value.length}/2000`;
-    });
-
-    document.querySelectorAll(".example-chip").forEach((chip) => {
-      chip.addEventListener("click", () => {
-        $("promptInput").value = chip.textContent.trim();
+    $("promptInput").addEventListener("input", (e) => { $("charCount").textContent = `${e.target.value.length}/2000`; });
+    document.querySelectorAll(".example-chip").forEach((c) => {
+      c.addEventListener("click", () => {
+        $("promptInput").value = c.textContent.trim();
         $("charCount").textContent = `${$("promptInput").value.length}/2000`;
-        $("promptInput").focus();
       });
     });
-
-    $("errorClose").addEventListener("click", clearError);
-
-    $("downloadBtn").addEventListener("click", downloadResult);
-
-    $("againBtn").addEventListener("click", () => {
-      if (state.busy) {
-        showError("Jarayon tugashini kuting.");
-        return;
+    $("startBtn").addEventListener("click", startCutting);
+    $("shareBtn").addEventListener("click", async () => {
+      const Share = plugin("Share");
+      if (Share && state.savedUri) {
+        try {
+          await Share.share({ title: state.outFilename, url: state.savedUri, dialogTitle: "Kesilgan video" });
+        } catch (e) {}
       }
-      resetResult();
-      hideStatus();
+    });
+    $("againBtn").addEventListener("click", () => {
+      $("resultCard").classList.add("hidden");
       clearError();
+      state.uri = null;
+      state.file = null;
       $("promptInput").value = "";
       $("charCount").textContent = "0/2000";
-      $("previewWrap").classList.add("hidden");
-      $("previewVideo").removeAttribute("src");
-      $("pickLabel").textContent = "Videoni tanlash";
-      $("pickSub").textContent = "Galereya yoki fayllardan (MP4, MOV, MKV…)";
-      state.file = null;
-      state.videoId = null;
-      updateStartButton();
-      window.scrollTo({ top: 0, behavior: "smooth" });
-    });
-
-    // Mobil tizim tugmasi bilan orqaga qaytishda jarayonni to'xtatmaymiz,
-    // faqat sozlamalar ochiq bo'lsa uni yopamiz.
-    document.addEventListener("backbutton", () => {
-      const card = $("settingsCard");
-      if (!card.classList.contains("hidden")) card.classList.add("hidden");
+      $("videoInfoBox").classList.add("hidden");
+      $("videoStateTag").classList.add("hidden");
+      $("pickLabel").textContent = "Video / kinoni tanlang";
+      $("pickSub").textContent = "Serverga yuklanmaydi — telefonda kesiladi (0 MB trafik)";
+      updateUIState();
     });
 
     window.addEventListener("load", () => {
       loadServer();
-      $("serverUrl").value = state.base;
-      if (state.base) {
-        checkHealth(true).then(() => resumeSavedJob());
-      }
+      updateUIState();
+      checkHealth(true);
     });
   </script>
 </body>

@@ -11,7 +11,6 @@ import contextlib
 import json
 import os
 import re
-import shutil
 import threading
 import time
 import uuid
@@ -23,7 +22,7 @@ from dotenv import load_dotenv
 
 load_dotenv()
 
-from fastapi import FastAPI, File, HTTPException, Request, UploadFile  # noqa: E402
+from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile  # noqa: E402
 from fastapi.middleware.cors import CORSMiddleware  # noqa: E402
 from fastapi.responses import FileResponse, HTMLResponse  # noqa: E402
 from fastapi.staticfiles import StaticFiles  # noqa: E402
@@ -49,10 +48,6 @@ TEMPLATES_DIR = BASE_DIR / "templates"
 UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
 OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
 JOBS_DIR.mkdir(parents=True, exist_ok=True)
-# Bo'laklab yuklash (chunked upload) uchun vaqtinchalik papka.
-UPLOAD_PARTS_DIR = UPLOAD_DIR / ".parts"
-UPLOAD_PARTS_DIR.mkdir(parents=True, exist_ok=True)
-UPLOAD_CHUNK_BYTES = 8 * 1024 * 1024
 
 # 0 (yoki bo'sh) = yuklash hajmiga cheklov yo'q. >0 bo'lsa, shu MB chegarasi qo'llanadi.
 MAX_UPLOAD_MB = int(float(os.getenv("MAX_UPLOAD_MB", "0") or "0"))
@@ -201,22 +196,6 @@ def cleanup_temp_files(force: bool = False) -> int:
                 except OSError:
                     continue
 
-    # Chala qolgan bo'laklab yuklash papkalari ham o'chiriladi.
-    try:
-        part_dirs = list(UPLOAD_PARTS_DIR.iterdir())
-    except OSError:
-        part_dirs = []
-    for path in part_dirs:
-        if not path.is_dir():
-            continue
-        try:
-            age = now - path.stat().st_mtime
-        except OSError:
-            continue
-        if force or age > TEMP_TTL_SECONDS:
-            shutil.rmtree(path, ignore_errors=True)
-            removed += 1
-
     # Tugagan jarayon yozuvlari ham muddat bo'yicha o'chiriladi.
     try:
         job_entries = list(JOBS_DIR.iterdir())
@@ -337,8 +316,17 @@ class ProcessRequest(BaseModel):
 
 
 class UploadInitRequest(BaseModel):
-    filename: str = Field(..., min_length=1, max_length=255)
-    size: int = 0
+    filename: str = Field(..., min_length=1, max_length=260)
+    size_bytes: int = Field(..., ge=1)
+
+
+class UploadCompleteRequest(BaseModel):
+    video_id: str = Field(..., min_length=1, max_length=64)
+
+
+class ParseRequest(BaseModel):
+    prompt: str = Field(..., min_length=1, max_length=2000)
+    duration: float = Field(..., gt=0)
 
 
 # ---------------------------------------------------------------------------
@@ -423,12 +411,6 @@ async def upload_video(file: UploadFile = File(...)):
         destination.unlink(missing_ok=True)
         raise HTTPException(status_code=400, detail="Bo'sh fayl yuklandi. Boshqa fayl tanlang.")
 
-    return await _register_upload(destination, original_name, size)
-
-
-async def _register_upload(destination: Path, original_name: str, size: int) -> Dict[str, Any]:
-    """Yuklangan faylni tekshiradi, meta yozadi va mijoza javob qaytaradi."""
-    video_id = destination.stem
     try:
         info = await asyncio.to_thread(probe_video, destination)
     except ProbeError as exc:
@@ -450,7 +432,72 @@ async def _register_upload(destination: Path, original_name: str, size: int) -> 
         "original_name": original_name,
         "path": str(destination),
         "filename": destination.name,
-        "extension": destination.suffix.lower(),
+        "extension": extension,
+        "size_bytes": size,
+        "duration": info.duration,
+        "has_audio": info.has_audio,
+        "width": info.width,
+        "height": info.height,
+        "fps": info.fps,
+        "video_codec": info.video_codec,
+        "uploaded_at": time.time(),
+    }
+    try:
+        _meta_path(video_id).write_text(json.dumps(meta, ensure_ascii=False), encoding="utf-8")
+    except OSError as exc:
+        destination.unlink(missing_ok=True)
+        raise HTTPException(
+            status_code=500, detail="Video ma'lumotlarini saqlashda xatolik."
+        ) from exc
+
+    await asyncio.to_thread(cleanup_temp_files)
+
+    return {
+        "video_id": video_id,
+        "filename": original_name,
+        "size_bytes": size,
+        "duration": round(info.duration, 3),
+        "duration_label": format_time(info.duration),
+        "has_audio": info.has_audio,
+        "width": info.width,
+        "height": info.height,
+        "video_url": f"/files/uploads/{destination.name}",
+    }
+
+
+async def _finalize_uploaded_video(
+    video_id: str,
+    original_name: str,
+    extension: str,
+    destination: Path,
+    size: int,
+) -> Dict[str, Any]:
+    if size <= 0 or not destination.exists():
+        destination.unlink(missing_ok=True)
+        raise HTTPException(status_code=400, detail="Bo'sh fayl yuklandi. Boshqa fayl tanlang.")
+
+    try:
+        info = await asyncio.to_thread(probe_video, destination)
+    except ProbeError as exc:
+        destination.unlink(missing_ok=True)
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except VideoError as exc:
+        destination.unlink(missing_ok=True)
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    if not info.has_video:
+        destination.unlink(missing_ok=True)
+        raise HTTPException(
+            status_code=400,
+            detail="Yuklangan faylda video oqimi topilmadi. Faqat video fayl yuklang.",
+        )
+
+    meta = {
+        "video_id": video_id,
+        "original_name": original_name,
+        "path": str(destination),
+        "filename": destination.name,
+        "extension": extension,
         "size_bytes": size,
         "duration": info.duration,
         "has_audio": info.has_audio,
@@ -484,8 +531,17 @@ async def _register_upload(destination: Path, original_name: str, size: int) -> 
     }
 
 
-def _upload_extension(filename: str) -> str:
-    extension = Path(filename or "").suffix.lower()
+def _upload_state_path(video_id: str) -> Path:
+    return UPLOAD_DIR / f"{video_id}.upload.json"
+
+
+@app.post("/api/upload/init")
+async def upload_init(payload: UploadInitRequest):
+    original_name = (payload.filename or "").strip()
+    if not original_name:
+        raise HTTPException(status_code=400, detail="Fayl nomi aniqlanmadi.")
+
+    extension = Path(original_name).suffix.lower()
     if extension not in ALLOWED_EXTENSIONS:
         raise HTTPException(
             status_code=400,
@@ -494,147 +550,141 @@ def _upload_extension(filename: str) -> str:
                 "MP4, MOV, MKV, AVI, WEBM, M4V, FLV, WMV, MPEG yoki TS yuklang."
             ),
         )
-    return extension
 
-
-def _concat_parts(parts: List[Path], destination: Path) -> int:
-    total = 0
-    with destination.open("wb") as target:
-        for part in parts:
-            with part.open("rb") as source:
-                shutil.copyfileobj(source, target, 1024 * 1024)
-                total += part.stat().st_size
-    return total
-
-
-@app.post("/api/upload/init")
-async def upload_init(payload: UploadInitRequest):
-    """Bo'laklab yuklashni boshlaydi. Sekin internetda uzilish bo'lsa, qaytadan boshlanmaydi."""
-    original_name = (payload.filename or "").strip()
-    if not original_name:
-        raise HTTPException(status_code=400, detail="Fayl nomi aniqlanmadi.")
-    _upload_extension(original_name)
-
-    size = int(payload.size or 0)
-    if size <= 0:
-        raise HTTPException(status_code=400, detail="Fayl hajmi aniqlanmadi.")
-    if MAX_UPLOAD_BYTES and size > MAX_UPLOAD_BYTES:
+    if MAX_UPLOAD_BYTES and payload.size_bytes > MAX_UPLOAD_BYTES:
         raise HTTPException(
             status_code=413,
             detail=f"Fayl juda katta. Maksimal hajm — {MAX_UPLOAD_MB} MB.",
         )
 
-    upload_id = uuid.uuid4().hex
-    part_dir = UPLOAD_PARTS_DIR / upload_id
-    try:
-        part_dir.mkdir(parents=True, exist_ok=True)
-        (part_dir / "state.json").write_text(
-            json.dumps({"filename": original_name, "size": size}, ensure_ascii=False),
-            encoding="utf-8",
-        )
-    except OSError as exc:
-        shutil.rmtree(part_dir, ignore_errors=True)
+    video_id = uuid.uuid4().hex
+    part_path = UPLOAD_DIR / f"{video_id}{extension}.part"
+    part_path.touch()
+    state = {
+        "video_id": video_id,
+        "original_name": original_name,
+        "extension": extension,
+        "size_bytes": payload.size_bytes,
+        "part_path": str(part_path),
+    }
+    _upload_state_path(video_id).write_text(json.dumps(state, ensure_ascii=False), encoding="utf-8")
+    return {"video_id": video_id, "chunk_size": 2 * 1024 * 1024}
+
+
+@app.post("/api/upload/chunk")
+async def upload_chunk(
+    video_id: str = Form(...),
+    offset: int = Form(...),
+    file: UploadFile = File(...),
+):
+    video_id = video_id.strip()
+    if not VIDEO_ID_RE.fullmatch(video_id):
+        raise HTTPException(status_code=400, detail="Video identifikatori noto'g'ri.")
+    if offset < 0:
+        raise HTTPException(status_code=400, detail="Noto'g'ri offset.")
+
+    state_file = _upload_state_path(video_id)
+    if not state_file.exists():
+        raise HTTPException(status_code=404, detail="Yuklash sessiyasi topilmadi. Qayta boshlang.")
+
+    state = json.loads(state_file.read_text(encoding="utf-8"))
+    part_path = Path(state["part_path"])
+    if not part_path.exists():
+        raise HTTPException(status_code=404, detail="Vaqtinchalik fayl topilmadi. Qayta boshlang.")
+
+    data = await file.read()
+    await file.close()
+    if MAX_UPLOAD_BYTES and offset + len(data) > MAX_UPLOAD_BYTES:
         raise HTTPException(
-            status_code=500,
-            detail="Serverda bo'sh joy yetarli emas. Kichikroq video yuklang.",
-        ) from exc
-
-    return {"upload_id": upload_id, "chunk_size": UPLOAD_CHUNK_BYTES}
-
-
-@app.put("/api/upload/chunk/{upload_id}/{index}")
-async def upload_chunk(upload_id: str, index: int, request: Request):
-    if not VIDEO_ID_RE.fullmatch(upload_id):
-        raise HTTPException(status_code=400, detail="Yuklash identifikatori noto'g'ri.")
-    part_dir = UPLOAD_PARTS_DIR / upload_id
-    if not part_dir.is_dir():
-        raise HTTPException(
-            status_code=404,
-            detail="Yuklash sessiyasi topilmadi. Yuklashni qaytadan boshlang.",
-        )
-    if index < 0 or index > 100000:
-        raise HTTPException(status_code=400, detail="Bo'lak raqami noto'g'ri.")
-
-    part_path = part_dir / f"{index:06d}.part"
-    size = 0
-    try:
-        with part_path.open("wb") as target:
-            async for chunk in request.stream():
-                if not chunk:
-                    continue
-                size += len(chunk)
-                target.write(chunk)
-    except OSError as exc:
-        part_path.unlink(missing_ok=True)
-        raise HTTPException(
-            status_code=500,
-            detail="Serverda bo'sh joy yetarli emas. Kichikroq video yuklang.",
-        ) from exc
-
-    if size == 0:
-        part_path.unlink(missing_ok=True)
-        raise HTTPException(status_code=400, detail="Bo'sh bo'lak yuborildi.")
-
-    return {"index": index, "bytes": size}
-
-
-@app.post("/api/upload/complete/{upload_id}")
-async def upload_complete(upload_id: str):
-    if not VIDEO_ID_RE.fullmatch(upload_id):
-        raise HTTPException(status_code=400, detail="Yuklash identifikatori noto'g'ri.")
-    part_dir = UPLOAD_PARTS_DIR / upload_id
-    state_file = part_dir / "state.json"
-    if not part_dir.is_dir() or not state_file.exists():
-        raise HTTPException(
-            status_code=404,
-            detail="Yuklash sessiyasi topilmadi. Yuklashni qaytadan boshlang.",
+            status_code=413,
+            detail=f"Fayl juda katta. Maksimal hajm — {MAX_UPLOAD_MB} MB.",
         )
 
-    try:
-        state = json.loads(state_file.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError) as exc:
-        raise HTTPException(status_code=400, detail="Yuklash ma'lumoti buzuq.") from exc
+    with part_path.open("r+b") as target:
+        target.seek(offset)
+        target.write(data)
 
-    original_name = str(state.get("filename") or "").strip()
-    expected = int(state.get("size") or 0)
-    extension = _upload_extension(original_name)
+    return {"ok": True, "written": len(data), "end_offset": offset + len(data)}
 
-    parts = sorted(part_dir.glob("*.part"))
-    indices = [int(part.stem) for part in parts]
-    if not parts or indices != list(range(len(parts))):
-        raise HTTPException(
-            status_code=400,
-            detail="Fayl bo'laklari to'liq emas. Yuklashni qaytadan boshlang.",
-        )
 
-    total = sum(part.stat().st_size for part in parts)
-    if expected and total != expected:
-        raise HTTPException(
-            status_code=400,
-            detail=(
-                f"Fayl to'liq yuklanmadi ({total} / {expected} bayt). "
-                "Internet aloqasini tekshirib, qayta urinib ko'ring."
-            ),
-        )
+@app.post("/api/upload/complete")
+async def upload_complete(payload: UploadCompleteRequest):
+    video_id = payload.video_id.strip()
+    if not VIDEO_ID_RE.fullmatch(video_id):
+        raise HTTPException(status_code=400, detail="Video identifikatori noto'g'ri.")
 
-    destination = UPLOAD_DIR / f"{uuid.uuid4().hex}{extension}"
-    try:
-        await asyncio.to_thread(_concat_parts, parts, destination)
-    except OSError as exc:
-        destination.unlink(missing_ok=True)
-        raise HTTPException(
-            status_code=500,
-            detail="Serverda bo'sh joy yetarli emas. Kichikroq video yuklang.",
-        ) from exc
-    finally:
-        shutil.rmtree(part_dir, ignore_errors=True)
+    state_file = _upload_state_path(video_id)
+    if not state_file.exists():
+        raise HTTPException(status_code=404, detail="Yuklash sessiyasi topilmadi.")
 
-    return await _register_upload(destination, original_name, total)
+    state = json.loads(state_file.read_text(encoding="utf-8"))
+    part_path = Path(state["part_path"])
+    extension = state["extension"]
+    original_name = state["original_name"]
+    destination = UPLOAD_DIR / f"{video_id}{extension}"
+
+    if not part_path.exists():
+        state_file.unlink(missing_ok=True)
+        raise HTTPException(status_code=400, detail="Yuklangan qismlar topilmadi.")
+
+    part_path.replace(destination)
+    state_file.unlink(missing_ok=True)
+    size = destination.stat().st_size
+    return await _finalize_uploaded_video(video_id, original_name, extension, destination, size)
 
 
 # ---------------------------------------------------------------------------
 # 2-qadam: AI tahlil + kesish (fon vazifasi)
 # ---------------------------------------------------------------------------
+
+
+@app.post("/api/parse")
+async def parse_only(payload: ParseRequest):
+    """Telefonning o'zida kesish uchun faqat matnli buyruqni vaqt oraliqlariga aylantiradi (0 MB video)."""
+    prompt = (payload.prompt or "").strip()
+    if len(prompt) < 3:
+        raise HTTPException(
+            status_code=400,
+            detail="Buyruq juda qisqa. Qaysi vaqt oralig'ini olib tashlashni yozing.",
+        )
+    if not _groq_configured():
+        raise HTTPException(
+            status_code=503,
+            detail="GROQ_API_KEY sozlanmagan.",
+        )
+
+    duration = float(payload.duration)
+    try:
+        remove_ranges = await asyncio.to_thread(parse_removal_ranges, prompt, duration)
+        keep_ranges = await asyncio.to_thread(build_keep_ranges, remove_ranges, duration)
+    except AIConfigError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    except AIParseError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except VideoError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    kept_seconds = sum(end - start for start, end in keep_ranges)
+    if not keep_ranges or kept_seconds < MIN_KEEP_SECONDS:
+        raise HTTPException(
+            status_code=400,
+            detail="Butun video olib tashlanmoqda — saqlanadigan qism qolmadi.",
+        )
+
+    return {
+        "duration": round(duration, 3),
+        "kept_duration": round(kept_seconds, 3),
+        "removed_duration": round(duration - kept_seconds, 3),
+        "remove": [
+            {
+                "start": item["start"],
+                "end": item["end"],
+                "label": f"{format_time(item['start'])} — {format_time(item['end'])}",
+            }
+            for item in remove_ranges
+        ],
+        "keep": [{"start": start, "end": end} for start, end in keep_ranges],
+    }
 
 
 @app.post("/api/process")
@@ -816,46 +866,6 @@ async def download_output(video_id: str):
         media_type="video/mp4",
         filename=download_name,
     )
-
-
-@app.get("/api/jobs/by-video/{video_id}")
-async def get_job_by_video(video_id: str):
-    """Shu video uchun eng so'nggi jarayonni qaytaradi (sahifa qayta ochilganda kerak)."""
-    if not VIDEO_ID_RE.fullmatch(video_id):
-        raise HTTPException(status_code=400, detail="Video identifikatori noto'g'ri.")
-
-    with _jobs_lock:
-        running_id = _active_videos.get(video_id)
-        if running_id:
-            running = _jobs.get(running_id)
-            if running is not None:
-                return dict(running)
-        candidates = [
-            dict(job) for job in _jobs.values() if job.get("video_id") == video_id
-        ]
-    if candidates:
-        candidates.sort(key=lambda job: float(job.get("created_at") or 0), reverse=True)
-        return candidates[0]
-
-    # Xotirada yo'q bo'lsa, diskka yozilgan natijalarni tekshiramiz.
-    newest: Optional[Dict[str, Any]] = None
-    try:
-        job_files = list(JOBS_DIR.glob("*.json"))
-    except OSError:
-        job_files = []
-    for path in job_files:
-        try:
-            data = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError):
-            continue
-        if not isinstance(data, dict) or data.get("video_id") != video_id:
-            continue
-        if newest is None or float(data.get("created_at") or 0) > float(newest.get("created_at") or 0):
-            newest = data
-    if newest is not None:
-        return newest
-
-    raise HTTPException(status_code=404, detail="Bu video uchun jarayon topilmadi.")
 
 
 @app.get("/api/jobs/{job_id}")

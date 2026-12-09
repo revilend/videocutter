@@ -146,6 +146,7 @@ def _get_api_key() -> str:
 def _extract_json_object(text: str) -> Dict[str, Any]:
     """Model javobidan JSON obyektini ishonchli ajratib oladi."""
     text = (text or "").strip()
+    text = re.sub(r"<think>.*?</think>", "", text, flags=re.DOTALL | re.IGNORECASE).strip()
     if text.startswith("```"):
         text = re.sub(r"^```[a-zA-Z]*\s*", "", text)
         text = re.sub(r"\s*```$", "", text).strip()
@@ -267,7 +268,7 @@ def parse_removal_ranges(user_text: str, duration: float) -> List[Dict[str, floa
                 response = client.chat.completions.create(
                     model=model,
                     temperature=0,
-                    max_tokens=1024,
+                    max_tokens=2048,
                     top_p=1,
                     messages=messages,
                     **(
